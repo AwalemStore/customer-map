@@ -1,83 +1,113 @@
 name: Full Update
+
+# Refreshes the report from Rewaa twice a day, validates it, commits it and deploys the site.
+# This is the ONLY scheduled workflow (the overlapping ones used to race each other on `git push`).
 on:
   schedule:
-    - cron: '0 1 * * *'
-    - cron: '0 13 * * *'
+    - cron: '0 1 * * *'   # 04:00 Riyadh
+    - cron: '0 13 * * *'  # 16:00 Riyadh
   workflow_dispatch:
+    inputs:
+      refresh_q2:
+        description: 'Recompute the closed Q2 2026 tax figures (normally frozen)'
+        type: boolean
+        default: false
+
 permissions:
   contents: write
   pages: write
   id-token: write
+
+concurrency:
+  group: report-update
+  cancel-in-progress: false
+
 jobs:
   update:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url || steps.deploy_retry.outputs.page_url }}
+    env:
+      REWAA_EMAIL: info@paftah.com
+      REWAA_PASSWORD: ${{ secrets.REWAA_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Update report
-        env:
-          REWAA_EMAIL: info@paftah.com
-          REWAA_PASSWORD: ${{ secrets.REWAA_PASSWORD }}
+
+      # scripts/net-retry.mjs is preloaded on every API step: it gives each address 2 s to connect and
+      # retries requests that got no response (Cognito logins used to time out on the runners).
+
+      # Core data: if this fails the whole run stops and the live site keeps the last good report.
+      - name: Customers and monthly totals
         run: node --import ./scripts/net-retry.mjs scripts/update-report.mjs
-      - name: Q2 tax
-        env:
-          REWAA_EMAIL: info@paftah.com
-          REWAA_PASSWORD: ${{ secrets.REWAA_PASSWORD }}
-        run: node --import ./scripts/net-retry.mjs scripts/fetch-q2-tax.mjs
-      - name: Q1 returns
-        env:
-          REWAA_EMAIL: info@paftah.com
-          REWAA_PASSWORD: ${{ secrets.REWAA_PASSWORD }}
-        run: node --import ./scripts/net-retry.mjs scripts/fetch-q1-returns.mjs
-      - name: Aging
-        env:
-          REWAA_EMAIL: info@paftah.com
-          REWAA_PASSWORD: ${{ secrets.REWAA_PASSWORD }}
-        run: node --import ./scripts/net-retry.mjs scripts/fetch-aging.mjs
-      - name: Analytics
-        env:
-          REWAA_EMAIL: info@paftah.com
-          REWAA_PASSWORD: ${{ secrets.REWAA_PASSWORD }}
-        run: node --import ./scripts/net-retry.mjs scripts/customer-analytics.mjs
-      - name: Dashboard
-        env:
-          REWAA_EMAIL: info@paftah.com
-          REWAA_PASSWORD: ${{ secrets.REWAA_PASSWORD }}
+
+      # Each source below is independent: on failure its previous data is kept, the others still update,
+      # and the run is marked failed at the end so the failure is visible (and e-mailed).
+      - name: Sales activity (daily / weekly / monthly / invoices)
+        id: dashboard
+        continue-on-error: true
         run: node --import ./scripts/net-retry.mjs scripts/fetch-dashboard.mjs
-      - name: Reports (weekly + monthly)
-        env:
-          REWAA_EMAIL: info@paftah.com
-          REWAA_PASSWORD: ${{ secrets.REWAA_PASSWORD }}
-        run: node --import ./scripts/net-retry.mjs scripts/fetch-reports.mjs
-      - name: All taxes
-        env:
-          REWAA_EMAIL: info@paftah.com
-          REWAA_PASSWORD: ${{ secrets.REWAA_PASSWORD }}
-        run: node --import ./scripts/net-retry.mjs scripts/fetch-all-taxes.mjs || true
+
+      - name: Debt aging
+        id: aging
+        continue-on-error: true
+        run: node --import ./scripts/net-retry.mjs scripts/fetch-aging.mjs
+
+      - name: Customer analytics
+        id: analytics
+        continue-on-error: true
+        run: node --import ./scripts/net-retry.mjs scripts/customer-analytics.mjs
+
+      - name: Quarterly taxes
+        id: taxes
+        continue-on-error: true
+        run: node --import ./scripts/net-retry.mjs scripts/fetch-all-taxes.mjs
+
+      - name: Q1 returns
+        id: q1returns
+        continue-on-error: true
+        run: node --import ./scripts/net-retry.mjs scripts/fetch-q1-returns.mjs
+
       - name: Expenses
-        env:
-          REWAA_EMAIL: info@paftah.com
-          REWAA_PASSWORD: ${{ secrets.REWAA_PASSWORD }}
+        id: expenses
+        continue-on-error: true
         run: node --import ./scripts/net-retry.mjs scripts/fetch-expenses.mjs
-      - name: Q2 tax standalone
-        env:
-          REWAA_EMAIL: info@paftah.com
-          REWAA_PASSWORD: ${{ secrets.REWAA_PASSWORD }}
-        run: node --import ./scripts/net-retry.mjs scripts/fetch-q2-standalone.mjs
+
+      - name: Q2 2026 tax figures (manual refresh only)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_q2 }}
+        run: |
+          node --import ./scripts/net-retry.mjs scripts/fetch-q2-tax.mjs
+          node --import ./scripts/net-retry.mjs scripts/fetch-q2-standalone.mjs
+
+      - name: Validate report (blocks commit and deploy if broken)
+        run: node scripts/validate-report.mjs --fix
+
       - name: Commit
         run: |
           git config user.name "Paftah Bot"
           git config user.email "bot@paftah.com"
           git add paftah-comprehensive-report.html q2-tax.html
-          git diff --staged --quiet || (git commit -m "auto: $(date -u +'%Y-%m-%d %H:%M')" && git push)
-      - name: Setup Pages
-        uses: actions/configure-pages@v4
-      - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+          if git diff --staged --quiet; then echo "No changes"; exit 0; fi
+          git commit -m "auto: $(date -u +'%Y-%m-%d %H:%M')"
+          git pull --rebase origin main
+          git push
+
+      - name: Build site
+        env:
+          REPORT_PASSWORD: ${{ secrets.REPORT_PASSWORD }}
+        run: node scripts/build-site.mjs
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
         with:
-          path: .
+          path: _site
+
       - name: Deploy to GitHub Pages
         id: deploy
         continue-on-error: true
@@ -88,5 +118,12 @@ jobs:
         if: steps.deploy.outcome == 'failure'
         run: sleep 60
       - name: Deploy to GitHub Pages (retry)
+        id: deploy_retry
         if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v4
+
+      - name: Fail the run if any data source failed
+        if: ${{ steps.dashboard.outcome == 'failure' || steps.aging.outcome == 'failure' || steps.analytics.outcome == 'failure' || steps.taxes.outcome == 'failure' || steps.q1returns.outcome == 'failure' || steps.expenses.outcome == 'failure' }}
+        run: |
+          echo "::error::One or more data sources failed (dashboard=${{ steps.dashboard.outcome }}, aging=${{ steps.aging.outcome }}, analytics=${{ steps.analytics.outcome }}, taxes=${{ steps.taxes.outcome }}, q1returns=${{ steps.q1returns.outcome }}, expenses=${{ steps.expenses.outcome }}). Their previous data was kept."
+          exit 1

@@ -1,89 +1,35 @@
-import { readFileSync, writeFileSync } from 'fs';
-import { join, dirname } from 'path';
-import { fileURLToPath } from 'url';
+// fetch-q2-standalone.mjs — generates q2-tax.html (standalone Q2 2026 cash-basis VAT helper page).
+// Q2 2026 is a closed period: this runs MANUALLY only (see full-update.yml input "refresh_q2").
+// Fixed: Riyadh dates, one-day ranges for daily collections (start used to equal end), card sales
+// ("Credit Card"/"Debit") were excluded from collected sales, and API text is now HTML-escaped.
+import { writeFileSync } from 'fs';
+import { join } from 'path';
+import { REPO_ROOT, TZ, login, apiGet, fetchAllInvoices, normInvoice, dayRange, round2 } from './lib/common.mjs';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = join(__dirname, '..');
+const YEAR = 2026;
+const COLLECTED_AT_SALE = new Set(['Cash', 'Card', 'Credit Card', 'Debit', 'Rewaa Pay', 'SoftPos']);
+const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const jsAttr = (v) => esc(JSON.stringify(String(v == null ? '' : v)));
 
-const COGNITO_ENDPOINT = 'https://cognito-idp.ap-south-1.amazonaws.com/';
-const CLIENT_ID = '69s79l64n4bb9g2foper08r8uq';
-const API_BASE = 'https://platform.rewaatech.com/api';
-const EMAIL = process.env.REWAA_EMAIL || 'info@paftah.com';
-const PASSWORD = process.env.REWAA_PASSWORD;
-
-if (!PASSWORD) { console.error('ERROR: REWAA_PASSWORD required'); process.exit(1); }
-
-async function auth() {
-  const res = await fetch(COGNITO_ENDPOINT, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-amz-json-1.1', 'X-Amz-Target': 'AWSCognitoIdentityProviderService.InitiateAuth' },
-    body: JSON.stringify({ AuthFlow: 'USER_PASSWORD_AUTH', ClientId: CLIENT_ID, AuthParameters: { USERNAME: EMAIL, PASSWORD } }),
-  });
-  const data = await res.json();
-  return data.AuthenticationResult.IdToken;
-}
-
-// Fetch ALL invoices from Apr-Jun 2026
 async function fetchQ2Invoices(token) {
-  console.log('[1/3] Fetching Q2 invoices (Apr-Jun 2026)...');
-  const all = [];
-  let offset = 0;
-  while (true) {
-    const res = await fetch(`${API_BASE}/enigma/invoices?query=&limit=50&offset=${offset}`, {
-      headers: { accept: 'application/json', authorization: `Bearer ${token}` },
-    });
-    if (!res.ok) break;
-    const data = await res.json();
-    if (!data.data || data.data.length === 0) break;
-    for (const inv of data.data) {
-      const d = new Date(inv.completionDate || inv.date);
-      if (d.getFullYear() === 2026 && d.getMonth() >= 3 && d.getMonth() <= 5) {
-        const pm = inv.paymentMethod || '';
-        const isCredit = pm === 'Post Pay' || pm === 'CustomerDebit' || pm === 'آجل';
-        all.push({
-          date: (inv.completionDate || inv.date).substring(0, 10),
-          num: inv.invoiceNumber,
-          customer: (inv.customerName || '').trim(),
-          isReturn: inv.isReturn || inv.invoiceNumber?.startsWith('R'),
-          total: parseFloat(inv.total || 0),
-          paidAmount: parseFloat(inv.paidAmount || 0),
-          pm: pm,
-          isCredit: isCredit,
-        });
-      }
-      if (d.getFullYear() === 2026 && d.getMonth() < 3) break;
-    }
-    offset += 50;
-    if (data.data.length < 50) break;
-  }
-  console.log(`  ✓ Found ${all.length} Q2 invoices`);
-  return all;
+  const since = new Date(Date.UTC(YEAR, 3, 1) - 3 * 3600e3);
+  const all = (await fetchAllInvoices(token, { stopBefore: since })).map(normInvoice).filter((i) => i.year === YEAR && i.month >= 4 && i.month <= 6);
+  return all.map((i) => ({ date: i.date, num: i.num, customer: i.customer, isReturn: i.type === 'return', total: i.total, paidAmount: i.paid, pm: i.pm, isCredit: !COLLECTED_AT_SALE.has(i.pm) }));
 }
 
-// Fetch daily payment collections for Q2
 async function fetchQ2DailyCollections(token) {
-  console.log('[2/3] Fetching Q2 daily payment collections...');
   const days = [];
   for (let month = 4; month <= 6; month++) {
-    const daysInMonth = new Date(2026, month, 0).getDate();
-    for (let day = 1; day <= daysInMonth; day++) {
-      const dStr = `2026-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
-      const next = new Date(dStr + 'T00:00:00+03:00');
-      next.setDate(next.getDate() + 1);
-      const path = `/reporting-bridge/dashboard/payment-methods-report?startDate=${dStr}T00:00:00%2B03:00&endDate=${next.toISOString().substring(0,10)}T00:00:00%2B03:00&location=&timezone=Asia/Riyadh&startTime=00:00:00&endTime=23:59:59`;
-      try {
-        const res = await fetch(`${API_BASE}${path}`, { headers: { accept: 'application/json', authorization: `Bearer ${token}` } });
-        if (!res.ok) continue;
-        const data = await res.json();
-        const cash = data.paymentMethodsValues?.find(p => p.type === 'Cash')?.total || 0;
-        const debit = data.paymentMethodsValues?.find(p => p.type === 'CustomerDebit')?.total || 0;
-        const card = Math.abs(data.paymentMethodsValues?.find(p => p.type === 'Card')?.total || 0);
-        const softpos = data.paymentMethodsValues?.find(p => p.type === 'SoftPos')?.total || 0;
-        const total = cash + debit + card + softpos;
-        if (total > 0) days.push({ date: dStr, cash: +cash.toFixed(2), debit: +debit.toFixed(2), card: +card.toFixed(2), softpos: +softpos.toFixed(2), total: +total.toFixed(2) });
-      } catch(e) {}
+    const dim = new Date(Date.UTC(YEAR, month, 0)).getUTCDate();
+    for (let day = 1; day <= dim; day++) {
+      const dStr = `${YEAR}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      const { startDate, endDate } = dayRange(dStr);
+      const data = await apiGet(token, `/reporting-bridge/dashboard/payment-methods-report?startDate=${startDate}&endDate=${endDate}&location=&timezone=${TZ}&startTime=00:00:00&endTime=23:59:59`);
+      const v = (type) => data?.paymentMethodsValues?.find((p) => p.type === type)?.total || 0;
+      const cash = v('Cash'), debit = v('CustomerDebit'), card = Math.abs(v('Card')), softpos = v('SoftPos');
+      const total = cash + debit + card + softpos;
+      if (total > 0) days.push({ date: dStr, cash: round2(cash), debit: round2(debit), card: round2(card), softpos: round2(softpos), total: round2(total) });
     }
-    console.log(`  ✓ ${month}/2026: ${days.filter(d => d.date.startsWith('2026-' + String(month).padStart(2,'0'))).length} active days`);
   }
   return days;
 }
@@ -94,10 +40,7 @@ function buildHTML(invoices, dailyCollections) {
   
   // CASH SALES = payment method is Cash, Card, or Rewaa Pay (NOT Post Pay, NOT mixed)
   // These are DEFINITELY collected at invoice time in Q2
-  const cashSales = sales.filter(i => {
-    const pm = i.pm;
-    return pm === 'Cash' || pm === 'Card' || pm === 'Rewaa Pay' || pm === 'SoftPos';
-  });
+  const cashSales = sales.filter(i => COLLECTED_AT_SALE.has(i.pm));
   
   // Returns from CASH customers only (money was actually refunded)
   const cashCustomers = new Set(cashSales.map(i => i.customer));
@@ -112,10 +55,7 @@ function buildHTML(invoices, dailyCollections) {
   const vat = grossCash * 15 / 115;
   
   // Credit sales
-  const creditSales = sales.filter(i => {
-    const pm = i.pm;
-    return pm !== 'Cash' && pm !== 'Card' && pm !== 'Rewaa Pay' && pm !== 'SoftPos';
-  });
+  const creditSales = sales.filter(i => !COLLECTED_AT_SALE.has(i.pm));
   const creditTotal = creditSales.reduce((s, i) => s + i.total, 0);
   
   // Daily totals
@@ -132,6 +72,8 @@ function buildHTML(invoices, dailyCollections) {
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="referrer" content="no-referrer">
 <title>ضرائب Q2 2026 - بفته</title>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700;800&display=swap');
@@ -213,9 +155,9 @@ code:hover { transform: scale(1.05); }
 
 <div class="header">
   <div class="header-inner">
-    <h1>📊 ضرائب القيمة المضافة - Q2 2026</h1>
+    <h1>ضرائب القيمة المضافة - Q2 2026</h1>
     <p class="subtitle">الفترة: 1 أبريل - 30 يونيو 2026 | الأساس النقدي | جميع البيانات من منصة رواء</p>
-    <span class="header-badge">✅ مضمون 100% - تحديث تلقائي يومي</span>
+    <span class="header-badge">للمراجعة مع المحاسب — آخر احتساب: ${new Date().toISOString().slice(0, 10)}</span>
   </div>
 </div>
 
@@ -223,7 +165,7 @@ code:hover { transform: scale(1.05); }
   
   <div class="kpi-grid">
     <div class="kpi cash">
-      <span class="kpi-guarantee">✅ مضمون</span>
+      <span class="kpi-guarantee">نقدي وقت البيع</span>
       <div class="kpi-icon">💵</div>
       <div class="kpi-label">مبيعات محصّلة (كاش/بطاقة/رواء باي)</div>
       <div class="kpi-value" style="color:#059669">${fmt(grossCash)}</div>
@@ -246,7 +188,7 @@ code:hover { transform: scale(1.05); }
 
   <div class="card">
     <div class="card-title">✅ المبيعات المحصّلة في Q2 (نقدي وبطاقة)</div>
-    <p style="font-size:0.82rem;color:#6B7280;margin-bottom:12px">هذه الفواتير تم بيعها وتحصيلها فوراً (نقدي/بطاقة/رواء باي) في نفس اليوم خلال أبريل-يونيو 2026. مضمونة 100%.</p>
+    <p style="font-size:0.82rem;color:#6B7280;margin-bottom:12px">هذه الفواتير تم بيعها وتحصيلها فوراً (نقدي/بطاقة/رواء باي) في نفس اليوم خلال أبريل-يونيو 2026.</p>
     <input type="text" class="search" id="cashSearch" placeholder="🔍 بحث باسم العميل أو رقم الفاتورة..." oninput="filterTable('cashTable','cashSearch')">
     <div class="table-wrap">
       <table id="cashTable">
@@ -256,9 +198,9 @@ code:hover { transform: scale(1.05); }
           <tr>
             <td>${i+1}</td>
             <td style="white-space:nowrap">${inv.date}</td>
-            <td><code style="background:#F3F0F8;padding:2px 8px;border-radius:4px;cursor:pointer;font-size:0.75rem" onclick="navigator.clipboard.writeText('${inv.num}');this.textContent='✅'">${inv.num}</code></td>
-            <td style="font-weight:600">${inv.customer}</td>
-            <td><span class="tag ${inv.pm === 'Cash' ? 'tag-cash' : 'tag-card'}">${inv.pm === 'Cash' ? 'نقدي' : inv.pm === 'Card' ? 'بطاقة' : inv.pm}</span></td>
+            <td><code style="background:#F3F0F8;padding:2px 8px;border-radius:4px;cursor:pointer;font-size:0.75rem" onclick="navigator.clipboard.writeText(${jsAttr(inv.num)});this.textContent='تم'">${esc(inv.num)}</code></td>
+            <td style="font-weight:600">${esc(inv.customer)}</td>
+            <td><span class="tag ${inv.pm === 'Cash' ? 'tag-cash' : 'tag-card'}">${inv.pm === 'Cash' ? 'نقدي' : (inv.pm === 'Card' || inv.pm === 'Credit Card') ? 'بطاقة' : esc(inv.pm)}</span></td>
             <td class="amount positive">${fmt(inv.total)}</td>
           </tr>`).join('')}
         </tbody>
@@ -278,7 +220,7 @@ code:hover { transform: scale(1.05); }
         <thead><tr><th>#</th><th>التاريخ</th><th>رقم الفاتورة</th><th>العميل</th><th>النوع</th><th>المبلغ (ر.س)</th></tr></thead>
         <tbody>
           ${returns.sort((a,b) => a.date.localeCompare(b.date)).map((r, i) => `
-          <tr><td>${i+1}</td><td>${r.date}</td><td><code style="background:#FEE2E2;padding:2px 8px;border-radius:4px;font-size:0.75rem">${r.num}</code></td><td>${r.customer}</td><td><span class="tag ${cashCustomers.has(r.customer) ? 'tag-cash' : 'tag-credit'}">${cashCustomers.has(r.customer) ? 'نقدي' : 'آجل'}</span></td><td class="amount negative">-${fmt(r.total)}</td></tr>`).join('')}
+          <tr><td>${i+1}</td><td>${r.date}</td><td><code style="background:#FEE2E2;padding:2px 8px;border-radius:4px;font-size:0.75rem">${esc(r.num)}</code></td><td>${esc(r.customer)}</td><td><span class="tag ${cashCustomers.has(r.customer) ? 'tag-cash' : 'tag-credit'}">${cashCustomers.has(r.customer) ? 'نقدي' : 'آجل'}</span></td><td class="amount negative">-${fmt(r.total)}</td></tr>`).join('')}
         </tbody>
         <tfoot><tr><td colspan="5">الإجمالي</td><td class="amount negative">-${fmt(totalReturns)}</td></tr></tfoot>
       </table>
@@ -309,7 +251,7 @@ code:hover { transform: scale(1.05); }
         <thead><tr><th>#</th><th>التاريخ</th><th>رقم الفاتورة</th><th>العميل</th><th>المبلغ (ر.س)</th></tr></thead>
         <tbody>
           ${creditSales.sort((a,b) => a.date.localeCompare(b.date)).map((inv, i) => `
-          <tr><td>${i+1}</td><td style="white-space:nowrap">${inv.date}</td><td><code style="background:#FEF3C7;padding:2px 8px;border-radius:4px;cursor:pointer;font-size:0.75rem" onclick="navigator.clipboard.writeText('${inv.num}');this.textContent='✅'">${inv.num}</code></td><td style="font-weight:600">${inv.customer}</td><td class="amount">${fmt(inv.total)}</td></tr>`).join('')}
+          <tr><td>${i+1}</td><td style="white-space:nowrap">${inv.date}</td><td><code style="background:#FEF3C7;padding:2px 8px;border-radius:4px;cursor:pointer;font-size:0.75rem" onclick="navigator.clipboard.writeText(${jsAttr(inv.num)});this.textContent='تم'">${esc(inv.num)}</code></td><td style="font-weight:600">${esc(inv.customer)}</td><td class="amount">${fmt(inv.total)}</td></tr>`).join('')}
         </tbody>
         <tfoot><tr><td colspan="4">الإجمالي الآجل</td><td class="amount">${fmt(creditTotal)}</td></tr></tfoot>
       </table>
@@ -329,7 +271,7 @@ code:hover { transform: scale(1.05); }
       <tr><td style="padding:12px">ضريبة القيمة المضافة المستحقة (15%)</td><td class="amount" style="padding:12px;color:#D97706;font-weight:800;font-size:1.1em">${fmt(vat)}</td></tr>
     </table>
     <div class="note-box">
-      ✅ <strong>الأرقام المضمونة 100%:</strong> فقط فواتير تم بيعها وتحصيلها نقدياً/بالبطاقة في أبريل-يونيو.<br><br>
+      <strong>نطاق الأرقام:</strong> فواتير بيعت وحُصّلت وقت البيع (نقدي/بطاقة/رواء باي) في أبريل-يونيو — لا تشمل تحصيلات الآجل، فطابقها مع كشف رواء والمحاسب قبل الإقرار.<br><br>
       ⚠️ <strong>المرتجعات:</strong> راجع جدول المرتجعات. إذا رددت مبلغ نقدي لعميل، اخصمه من الضريبة.<br>
       مرتجعات العملاء الآجلين لا تخصم (لم يرد منها مبلغ نقدي).<br><br>
       ⚠️ <strong>التحصيلات الآجلة:</strong> إذا حصّلت من عملاء آجلين خلال Q2، أضف المبلغ للضريبة.
@@ -359,7 +301,7 @@ function filterTable(tableId, inputId) {
 
 async function main() {
   console.log('=== Q2 Tax Standalone Report ===\n');
-  const token = await auth();
+  const token = await login();
   console.log('✓ Authenticated');
 
   const invoices = await fetchQ2Invoices(token);

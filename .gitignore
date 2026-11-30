@@ -1,0 +1,12 @@
+# build output (deployed by the workflows, never committed)
+_site/
+# raw API dumps and backups contain customer personal data — never commit them
+data/raw-api-data.json
+*.bak
+*.bak2
+*.new
+# local test artefacts
+.mock-source.html
+.logs/
+.DS_Store
+node_modules/

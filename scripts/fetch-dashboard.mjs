@@ -1,382 +1,168 @@
-function cleanForJson(obj) {
-  return JSON.parse(JSON.stringify(obj, (key, value) => {
-    if (value instanceof Set) return [...value];
-    return value;
-  }));
+// fetch-dashboard.mjs — sales activity datasets for the whole report year to date:
+//   DAILY_SUMMARY, WEEKDAY_STATS, WEEKLY_REPORT, MONTHLY_REPORT, FULL_AUDIT and the `invoices` list.
+// (QUARTER_TAXES is produced only by fetch-all-taxes.mjs — two producers used to overwrite each other.)
+//
+// Usage: REWAA_PASSWORD='…' node scripts/fetch-dashboard.mjs
+
+import {
+  TZ, AR_MONTHS, MARKERS, login, apiGet, fetchAllInvoices, normInvoice, monthRange, dayRange, reportYear, reportMonths,
+  weekStartSaturday, arPeriod, readReport, writeReport, upsertConst, normalizeBlankLines, round2,
+} from './lib/common.mjs';
+
+const WEEKDAYS = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+
+async function mapLimit(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  async function worker() { while (next < items.length) { const i = next++; out[i] = await fn(items[i], i); } }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
 }
 
-import { readFileSync, writeFileSync } from 'fs';
-import { join, dirname } from 'path';
-import { fileURLToPath } from 'url';
+async function main() {
+  const year = reportYear();
+  const token = await login();
+  console.log(`✓ Authenticated — year ${year}`);
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = join(__dirname, '..');
-const COGNITO_ENDPOINT = 'https://cognito-idp.ap-south-1.amazonaws.com/';
-const CLIENT_ID = '69s79l64n4bb9g2foper08r8uq';
-const API_BASE = 'https://platform.rewaatech.com/api';
-const TZ = 'Asia/Riyadh';
-
-const authRes = await fetch(COGNITO_ENDPOINT, {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/x-amz-json-1.1', 'X-Amz-Target': 'AWSCognitoIdentityProviderService.InitiateAuth' },
-  body: JSON.stringify({ AuthFlow: 'USER_PASSWORD_AUTH', ClientId: CLIENT_ID, AuthParameters: { USERNAME: 'info@paftah.com', PASSWORD: process.env.REWAA_PASSWORD } }),
-});
-const token = (await authRes.json()).AuthenticationResult.IdToken;
-console.log('✓ Authenticated');
-
-function monthRange(m) {
-  const start = new Date(Date.UTC(2026, m-1, 1)); start.setUTCHours(start.getUTCHours() - 3);
-  const end = new Date(Date.UTC(2026, m, 1)); end.setUTCHours(end.getUTCHours() - 3); end.setUTCMilliseconds(-1);
-  return { start: start.toISOString(), end: end.toISOString() };
-}
-
-// === 1. Fetch daily charts (OFFICIAL Rewaa numbers) ===
-console.log('[1] Fetching daily charts...');
-const allDaily = [];
-for (let m = 1; m <= 7; m++) {
-  const { start, end } = monthRange(m);
-  const res = await fetch(`${API_BASE}/reporting-bridge/dashboard/charts/days?startDate=${start}&endDate=${end}&timezone=${TZ}&startTime=00:00:00&endTime=23:59:59`, { headers: { accept: 'application/json', authorization: `Bearer ${token}` } });
-  if (res.ok) {
-    const data = await res.json();
-    if (Array.isArray(data)) allDaily.push(...data);
+  // 1. Daily totals (official Rewaa dashboard numbers), month by month
+  const allDaily = [];
+  for (const m of reportMonths(year)) {
+    const { startDate, endDate } = monthRange(year, m);
+    const days = await apiGet(token, `/reporting-bridge/dashboard/charts/days?startDate=${startDate}&endDate=${endDate}&timezone=${TZ}&startTime=00:00:00&endTime=23:59:59`);
+    if (!Array.isArray(days)) throw new Error(`charts/days for month ${m} did not return an array`);
+    allDaily.push(...days);
   }
-  console.log(`  Month ${m}: ${allDaily.length} total days`);
-}
-console.log(`Total daily entries: ${allDaily.length}`);
-
-// === 2. Fetch payment methods per day ===
-console.log('[2] Fetching payment methods...');
-const dates = allDaily.map(d => d.date.substring(0, 10));
-const dailyPayments = {};
-for (const date of dates) {
-  const d = new Date(date + 'T00:00:00');
-  const start = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())); start.setUTCHours(start.getUTCHours() - 3);
-  const end = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59)); end.setUTCHours(end.getUTCHours() - 3);
-  try {
-    const res = await fetch(`${API_BASE}/reporting-bridge/dashboard/payment-methods-report?startDate=${start.toISOString()}&endDate=${end.toISOString()}&timezone=${TZ}&startTime=00:00:00&endTime=23:59:59`, { headers: { accept: 'application/json', authorization: `Bearer ${token}` } });
-    if (res.ok) {
-      const data = await res.json();
-      const m = data.paymentMethodsValues || [];
-      dailyPayments[date] = { cash: m.find(x => x.type === 'Cash')?.total || 0 };
-    }
-  } catch(e) {}
-}
-console.log(`Payment data: ${Object.keys(dailyPayments).length} days`);
-
-// === 3. Fetch invoices for customer counts + cash sales breakdown ===
-console.log('[3] Fetching invoices for customer data...');
-let offset = 0;
-const allInv = [];
-let hasMore = true;
-while (hasMore) {
-  const res = await fetch(`${API_BASE}/enigma/invoices?query=&limit=50&offset=${offset}`, { headers: { accept: 'application/json', authorization: `Bearer ${token}` } });
-  if (!res.ok) break;
-  const data = await res.json();
-  if (!data.data || data.data.length === 0) break;
-  for (const inv of data.data) {
-    const d = new Date(inv.completionDate || inv.date);
-    // Include all invoices from 2025-12-31 onwards (Rewaa counts Dec 31 in current period)
-    if (d.getFullYear() >= 2025) {
-      allInv.push({
-        date: (inv.completionDate || inv.date).substring(0,10),
-        num: inv.invoiceNumber || '',
-        type: inv.isReturn || inv.invoiceNumber?.startsWith('R') ? 'return' : 'sale',
-        total: parseFloat(inv.total || 0),
-        pm: inv.paymentMethod || '',
-        customer: (inv.customerName || '').trim(),
-        weekday: d.getDay(),
-      });
-    }
+  // de-duplicate by date (month boundaries can overlap) and keep the report year only
+  const dailyByDate = {};
+  for (const d of allDaily) {
+    const date = String(d.date || '').slice(0, 10);
+    if (date.slice(0, 4) !== String(year)) continue;
+    dailyByDate[date] = d;
   }
-  offset += 50;
-  if (data.data.length < 50) hasMore = false;
-}
-console.log(`Invoices: ${allInv.length}`);
+  const dates = Object.keys(dailyByDate).sort();
+  console.log(`[1] daily entries: ${dates.length}`);
 
-// === 4. Build daily summary from charts API ===
-const daily = allDaily.map(d => {
-  const date = d.date.substring(0, 10);
-  const sales = d.sales || 0;
-  const returns = d.returns || 0;
-  const salesCount = d.salesCount || 0;
-  
-  // Customer count from invoices
-  const dayInv = allInv.filter(i => i.date === date);
-  const customers = new Set(dayInv.filter(i => i.type === 'sale' && i.customer).map(i => i.customer)).size;
-  
-  // Cash sales from invoices
-  const cashInvTotal = dayInv.filter(i => i.type === 'sale' && i.pm === 'Cash').reduce((s,i) => s + i.total, 0);
-  
-  // Collections = payment report cash - invoice cash
-  const reportCash = dailyPayments[date]?.cash || 0;
-  const cashCollections = Math.max(0, reportCash - cashInvTotal);
-  const creditSales = sales - cashInvTotal;
-  
-  return {
-    date,
-    sales: +sales.toFixed(2),
-    salesCount,
-    returns: +returns.toFixed(2),
-    returnsCount: dayInv.filter(i => i.type === 'return').length,
-    net: +(sales - returns).toFixed(2),
-    cashSales: +cashInvTotal.toFixed(2),
-    cashCollections: +cashCollections.toFixed(2),
-    creditSales: +creditSales.toFixed(2),
-    totalCashIn: +reportCash.toFixed(2),
-    customers,
-  };
-}).sort((a,b) => b.date.localeCompare(a.date));
-
-console.log(`\n=== LAST 5 DAYS (from charts API) ===`);
-daily.slice(0, 5).forEach(d => {
-  console.log(`${d.date}: sales=${d.sales} (${d.salesCount}) | نقدي=${d.cashSales} | تحصيل=${d.cashCollections} | آجل=${d.creditSales} | مرتجع=${d.returns} | عملاء=${d.customers}`);
-});
-
-// === 5. Quarterly tax ===
-const AR_MONTHS = ['','يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر'];
-const quarters = { Q1: [1,2,3], Q2: [4,5,6], Q3: [7,8,9] };
-const quarterTax = {};
-for (const [q, months] of Object.entries(quarters)) {
-  const qDaily = daily.filter(d => months.includes(parseInt(d.date.split('-')[1])));
-  const qSales = qDaily.reduce((s,d) => s + d.sales, 0);
-  const qReturns = qDaily.reduce((s,d) => s + d.returns, 0);
-  const qCash = qDaily.reduce((s,d) => s + d.cashSales, 0);
-  const qColl = qDaily.reduce((s,d) => s + d.cashCollections, 0);
-  
-  const qReturnInv = allInv.filter(i => i.type === 'return' && months.includes(parseInt(i.date.split('-')[1])));
-  
-  quarterTax[q] = {
-    period: months.map(m => AR_MONTHS[m]).join(' - '), months,
-    salesCount: qDaily.reduce((s,d) => s + d.salesCount, 0),
-    returnsCount: qReturnInv.length,
-    totalSales: +qSales.toFixed(2),
-    totalReturns: +qReturns.toFixed(2),
-    cashSales: +qCash.toFixed(2),
-    cashCollections: +qColl.toFixed(2),
-    totalCashIn: +(qCash + qColl).toFixed(2),
-    creditSales: +(qSales - qCash).toFixed(2),
-    vatOnCashIn: +((qCash + qColl) * 15 / 115).toFixed(2),
-    returnsList: qReturnInv.map(r => ({ inv: '', date: r.date, amount: +r.total.toFixed(2), customer: r.customer, vat: +(r.total * 15/115).toFixed(2) })).sort((a,b) => b.amount - a.amount),
-  };
-}
-
-// === 6. Weekday stats ===
-const weekdays = ['الأحد','الإثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
-const weekdayStats = weekdays.map((name, i) => {
-  const dayData = daily.filter(d => new Date(d.date + 'T00:00:00').getDay() === i);
-  return { day: name, count: dayData.reduce((s,d) => s + d.salesCount, 0), total: +dayData.reduce((s,d) => s + d.sales, 0).toFixed(2), avg: dayData.length > 0 ? +(dayData.reduce((s,d) => s + d.sales, 0) / dayData.length).toFixed(2) : 0 };
-});
-
-// === 7. Audit ===
-const audit = {
-  period: '1 يناير - 18 يوليو 2026',
-  totalDays: daily.length,
-  totalSales: +daily.reduce((s,d) => s + d.sales, 0).toFixed(2),
-  totalReturns: +daily.reduce((s,d) => s + d.returns, 0).toFixed(2),
-  netSales: +daily.reduce((s,d) => s + d.net, 0).toFixed(2),
-  totalCashSales: +daily.reduce((s,d) => s + d.cashSales, 0).toFixed(2),
-  totalCashCollections: +daily.reduce((s,d) => s + d.cashCollections, 0).toFixed(2),
-  totalCashIn: +daily.reduce((s,d) => s + d.totalCashIn, 0).toFixed(2),
-  totalCreditSales: +daily.reduce((s,d) => s + d.creditSales, 0).toFixed(2),
-  totalSalesCount: daily.reduce((s,d) => s + d.salesCount, 0),
-  avgDailySales: +(daily.reduce((s,d) => s + d.sales, 0) / daily.length).toFixed(2),
-  avgInvoice: +(daily.reduce((s,d) => s + d.sales, 0) / daily.reduce((s,d) => s + d.salesCount, 0)).toFixed(2),
-};
-console.log(`\n=== AUDIT ===`);
-console.log(JSON.stringify(audit, null, 2));
-
-// === 8. Weekly report ===
-const weekMap = {};
-daily.forEach(d => {
-  const dt = new Date(d.date + 'T00:00:00');
-  const daysSinceSaturday = (dt.getDay() + 1) % 7;
-  const saturday = new Date(dt);
-  saturday.setDate(dt.getDate() - daysSinceSaturday);
-  const weekKey = saturday.toISOString().substring(0, 10);
-  if (!weekMap[weekKey]) weekMap[weekKey] = { weekStart: weekKey, days: [], sales: 0, salesCount: 0, returns: 0, cashSales: 0, cashCollections: 0, creditSales: 0, totalCashIn: 0, customers: 0 };
-  const w = weekMap[weekKey];
-  w.days.push(d.date);
-  w.sales += d.sales; w.salesCount += d.salesCount; w.returns += d.returns;
-  w.cashSales += d.cashSales; w.cashCollections += d.cashCollections;
-  w.creditSales += d.creditSales; w.totalCashIn += d.totalCashIn;
-  w.customers += d.customers;
-});
-const weekly = Object.values(weekMap).map(w => ({
-  weekStart: w.weekStart, weekEnd: w.days.sort().pop(),
-  activeDays: w.days.length,
-  sales: +w.sales.toFixed(2), salesCount: w.salesCount,
-  returns: +w.returns.toFixed(2),
-  net: +(w.sales - w.returns).toFixed(2),
-  cashSales: +w.cashSales.toFixed(2), cashCollections: +w.cashCollections.toFixed(2),
-  creditSales: +w.creditSales.toFixed(2), totalCashIn: +w.totalCashIn.toFixed(2),
-  avgPerDay: w.days.length > 0 ? +(w.sales / w.days.length).toFixed(2) : 0,
-  avgInvoice: w.salesCount > 0 ? +(w.sales / w.salesCount).toFixed(2) : 0,
-  customers: w.customers,
-})).sort((a,b) => b.weekStart.localeCompare(a.weekStart));
-
-// === 9. Monthly report ===
-const monthly = [];
-for (let m = 1; m <= 7; m++) {
-  const mDaily = daily.filter(d => parseInt(d.date.split('-')[1]) === m);
-  if (mDaily.length === 0) continue;
-  const bestDay = mDaily.reduce((a, b) => a.sales > b.sales ? a : b);
-  monthly.push({
-    month: AR_MONTHS[m], monthNum: m,
-    sales: +mDaily.reduce((s,d) => s + d.sales, 0).toFixed(2),
-    salesCount: mDaily.reduce((s,d) => s + d.salesCount, 0),
-    returns: +mDaily.reduce((s,d) => s + d.returns, 0).toFixed(2),
-    net: +mDaily.reduce((s,d) => s + d.net, 0).toFixed(2),
-    cashSales: +mDaily.reduce((s,d) => s + d.cashSales, 0).toFixed(2),
-    cashCollections: +mDaily.reduce((s,d) => s + d.cashCollections, 0).toFixed(2),
-    creditSales: +mDaily.reduce((s,d) => s + d.creditSales, 0).toFixed(2),
-    totalCashIn: +mDaily.reduce((s,d) => s + d.totalCashIn, 0).toFixed(2),
-    activeDays: mDaily.length,
-    avgPerDay: +(mDaily.reduce((s,d) => s + d.sales, 0) / mDaily.length).toFixed(2),
-    avgInvoice: mDaily.reduce((s,d) => s + d.salesCount, 0) > 0 ? +(mDaily.reduce((s,d) => s + d.sales, 0) / mDaily.reduce((s,d) => s + d.salesCount, 0)).toFixed(2) : 0,
-    bestDay: { date: bestDay.date, sales: bestDay.sales },
+  // 2. Cash received per day (payment-methods report), 5 requests in parallel
+  const cashByDate = {};
+  await mapLimit(dates, 5, async (date) => {
+    const { startDate, endDate } = dayRange(date);
+    const data = await apiGet(token, `/reporting-bridge/dashboard/payment-methods-report?startDate=${startDate}&endDate=${endDate}&timezone=${TZ}&startTime=00:00:00&endTime=23:59:59`);
+    const values = data?.paymentMethodsValues || [];
+    cashByDate[date] = values.find((x) => x.type === 'Cash')?.total || 0;
   });
-}
+  console.log(`[2] payment data: ${Object.keys(cashByDate).length} days`);
 
-// === INJECT ===
-const htmlPath = join(REPO_ROOT, 'paftah-comprehensive-report.html');
-let html = readFileSync(htmlPath, 'utf-8');
-html = html.replace(/\nconst QUARTER_TAXES = .*?;\n/g, '\n');
-html = html.replace(/\nconst DAILY_SUMMARY = .*?;\n/g, '\n');
-html = html.replace(/\nconst WEEKDAY_STATS = .*?;\n/g, '\n');
-html = html.replace(/\nconst WEEKLY_REPORT = .*?;\n/g, '\n');
-html = html.replace(/\nconst MONTHLY_REPORT = .*?;\n/g, '\n');
-html = html.replace(/\nconst FULL_AUDIT = .*?;\n/g, '\n');
+  // 3. Invoices of the report year (Riyadh calendar dates)
+  const yearStart = new Date(Date.UTC(year, 0, 1) - 3 * 3600e3);
+  const invoices = (await fetchAllInvoices(token, { stopBefore: yearStart })).map(normInvoice).filter((i) => i.year === year);
+  console.log(`[3] invoices ${year}: ${invoices.length}`);
+  const invByDate = {};
+  for (const i of invoices) (invByDate[i.date] = invByDate[i.date] || []).push(i);
 
-const dataStr = '\nconst QUARTER_TAXES = ' + JSON.stringify(quarterTax) + ';\n' +
-  'const DAILY_SUMMARY = ' + JSON.stringify(daily) + ';\n' +
-  'const WEEKDAY_STATS = ' + JSON.stringify(weekdayStats) + ';\n' +
-  'const WEEKLY_REPORT = ' + JSON.stringify(weekly) + ';\n' +
-  'const MONTHLY_REPORT = ' + JSON.stringify(monthly) + ';\n' +
-  'const FULL_AUDIT = ' + JSON.stringify(audit) + ';\n';
+  // 4. Daily summary
+  const daily = dates.map((date) => {
+    const d = dailyByDate[date];
+    const sales = d.sales || 0, returns = d.returns || 0, salesCount = d.salesCount || 0;
+    const dayInv = invByDate[date] || [];
+    const saleInv = dayInv.filter((i) => i.type === 'sale');
+    const cashInvTotal = saleInv.filter((i) => i.pm === 'Cash').reduce((s, i) => s + i.total, 0);
+    const reportCash = cashByDate[date] || 0;
+    return {
+      date,
+      sales: round2(sales),
+      salesCount,
+      returns: round2(returns),
+      returnsCount: dayInv.filter((i) => i.type === 'return').length,
+      net: round2(sales - returns),
+      cashSales: round2(cashInvTotal),
+      cashCollections: round2(Math.max(0, reportCash - cashInvTotal)),
+      creditSales: round2(sales - cashInvTotal),
+      totalCashIn: round2(reportCash),
+      customers: new Set(saleInv.filter((i) => i.customer).map((i) => i.customer)).size,
+    };
+  }).sort((a, b) => b.date.localeCompare(a.date));
+  if (!daily.length) throw new Error('no daily data — refusing to overwrite the report');
 
-const idx = html.indexOf('// ===== TAXES TAB');
-if (idx > -1) html = html.substring(0, idx) + dataStr + html.substring(idx);
-writeFileSync(htmlPath, html, 'utf-8');
-console.log('\n✓ All data injected from official Rewaa charts API');
+  // 5. Weekday stats
+  const weekdayStats = WEEKDAYS.map((name, i) => {
+    const rows = daily.filter((d) => new Date(d.date + 'T00:00:00Z').getUTCDay() === i);
+    const total = rows.reduce((s, d) => s + d.sales, 0);
+    return { day: name, count: rows.reduce((s, d) => s + d.salesCount, 0), total: round2(total), avg: rows.length ? round2(total / rows.length) : 0 };
+  });
 
-// === CLEAN INVOICES ARRAY ===
-// Replace the duplicated invoices with clean unique ones
-// Sort by invoice number ascending (and date as fallback) - oldest first (Jan 1 → today)
-const cleanInvoices = [];
-const seenNums = new Set();
-allInv.forEach(inv => {
-  const key = inv.num || (inv.date + inv.customer + inv.total);
-  if (!seenNums.has(key)) {
-    seenNums.add(key);
-    cleanInvoices.push({
-      date: inv.date,
-      num: inv.num || '',
-      type: inv.type,
-      amount: +inv.total.toFixed(2),
+  // 6. Audit summary
+  const sum = (f) => daily.reduce((s, d) => s + f(d), 0);
+  const totalSalesCount = sum((d) => d.salesCount);
+  const audit = {
+    period: arPeriod(daily[daily.length - 1].date, daily[0].date),
+    totalDays: daily.length,
+    totalInvoices: invoices.length,
+    totalSalesInvoices: invoices.filter((i) => i.type === 'sale').length,
+    totalReturnInvoices: invoices.filter((i) => i.type === 'return').length,
+    totalSales: round2(sum((d) => d.sales)),
+    totalReturns: round2(sum((d) => d.returns)),
+    netSales: round2(sum((d) => d.net)),
+    totalCashSales: round2(sum((d) => d.cashSales)),
+    totalCashCollections: round2(sum((d) => d.cashCollections)),
+    totalCashIn: round2(sum((d) => d.totalCashIn)),
+    totalCreditSales: round2(sum((d) => d.creditSales)),
+    totalSalesCount,
+    totalCustomers: new Set(invoices.filter((i) => i.customer).map((i) => i.customer)).size,
+    avgDailySales: round2(sum((d) => d.sales) / daily.length),
+    avgInvoice: totalSalesCount ? round2(sum((d) => d.sales) / totalSalesCount) : 0,
+    returnRate: sum((d) => d.sales) ? +((sum((d) => d.returns) / sum((d) => d.sales)) * 100).toFixed(1) : 0,
+  };
+
+  // 7. Weekly report (weeks run Saturday → Friday)
+  const weekMap = {};
+  for (const d of daily) {
+    const key = weekStartSaturday(d.date);
+    const w = weekMap[key] || (weekMap[key] = { weekStart: key, days: [], sales: 0, salesCount: 0, returns: 0, cashSales: 0, cashCollections: 0, creditSales: 0, totalCashIn: 0, customers: new Set() });
+    w.days.push(d.date);
+    w.sales += d.sales; w.salesCount += d.salesCount; w.returns += d.returns;
+    w.cashSales += d.cashSales; w.cashCollections += d.cashCollections; w.creditSales += d.creditSales; w.totalCashIn += d.totalCashIn;
+    for (const i of invByDate[d.date] || []) if (i.type === 'sale' && i.customer) w.customers.add(i.customer);
+  }
+  const weekly = Object.values(weekMap).map((w) => ({
+    weekStart: w.weekStart, weekEnd: w.days.sort().pop(), activeDays: w.days.length,
+    sales: round2(w.sales), salesCount: w.salesCount, returns: round2(w.returns), net: round2(w.sales - w.returns),
+    cashSales: round2(w.cashSales), cashCollections: round2(w.cashCollections), creditSales: round2(w.creditSales), totalCashIn: round2(w.totalCashIn),
+    avgPerDay: w.days.length ? round2(w.sales / w.days.length) : 0, avgInvoice: w.salesCount ? round2(w.sales / w.salesCount) : 0,
+    uniqueCustomers: w.customers.size,
+  })).sort((a, b) => b.weekStart.localeCompare(a.weekStart));
+
+  // 8. Monthly report
+  const monthly = [];
+  for (const m of reportMonths(year)) {
+    const rows = daily.filter((d) => +d.date.slice(5, 7) === m);
+    if (!rows.length) continue;
+    const s = (f) => rows.reduce((acc, d) => acc + f(d), 0);
+    const best = rows.reduce((a, b) => (a.sales > b.sales ? a : b));
+    monthly.push({
+      month: AR_MONTHS[m - 1], monthNum: m, year,
+      sales: round2(s((d) => d.sales)), salesCount: s((d) => d.salesCount), returns: round2(s((d) => d.returns)), returnsCount: s((d) => d.returnsCount),
+      net: round2(s((d) => d.net)), cashSales: round2(s((d) => d.cashSales)), cashCollections: round2(s((d) => d.cashCollections)),
+      creditSales: round2(s((d) => d.creditSales)), totalCashIn: round2(s((d) => d.totalCashIn)), activeDays: rows.length,
+      avgPerDay: round2(s((d) => d.sales) / rows.length), avgInvoice: s((d) => d.salesCount) ? round2(s((d) => d.sales) / s((d) => d.salesCount)) : 0,
+      bestDay: { date: best.date, sales: best.sales },
     });
   }
-});
-// Sort by invoice number asc; returns ('R...') sort by their number too
-cleanInvoices.sort((a, b) => {
-  // Sale invoices first (no R prefix), then returns
-  const aIsReturn = a.num.startsWith('R');
-  const bIsReturn = b.num.startsWith('R');
-  if (aIsReturn !== bIsReturn) return aIsReturn ? 1 : -1;
-  // Within same type: numeric sort by invoice number
-  const aNum = parseInt(a.num.replace(/\D/g, '')) || 0;
-  const bNum = parseInt(b.num.replace(/\D/g, '')) || 0;
-  if (aNum !== bNum) return aNum - bNum;
-  // Fallback: by date asc
-  return a.date.localeCompare(b.date);
-});
-console.log(`Clean invoices: ${cleanInvoices.length} (was ${allInv.length})`);
-console.log(`  Sales: ${cleanInvoices.filter(i => i.type === 'sale').length}`);
-console.log(`  Returns: ${cleanInvoices.filter(i => i.type === 'return').length}`);
-if (cleanInvoices.length > 0) {
-  console.log(`  Date range: ${cleanInvoices[0].date} → ${cleanInvoices[cleanInvoices.length-1].date}`);
-  console.log(`  First: ${cleanInvoices[0].num} | Last: ${cleanInvoices[cleanInvoices.length-1].num}`);
+
+  // 9. Clean invoice list for the page (number, date, type, amount only — no customer names)
+  const seen = new Set();
+  const cleanInvoices = invoices.filter((i) => { const k = i.num || i.id; if (seen.has(k)) return false; seen.add(k); return true; })
+    .map((i) => ({ date: i.date, num: i.num, type: i.type, amount: round2(i.total) }))
+    .sort((a, b) => b.date.localeCompare(a.date) || b.num.localeCompare(a.num));
+
+  let html = readReport();
+  html = upsertConst(html, 'DAILY_SUMMARY', daily, MARKERS.TAXES);
+  html = upsertConst(html, 'WEEKDAY_STATS', weekdayStats, MARKERS.TAXES);
+  html = upsertConst(html, 'WEEKLY_REPORT', weekly, MARKERS.TAXES);
+  html = upsertConst(html, 'MONTHLY_REPORT', monthly, MARKERS.TAXES);
+  html = upsertConst(html, 'FULL_AUDIT', audit, MARKERS.TAXES);
+  html = upsertConst(html, 'invoices', cleanInvoices, MARKERS.TAXES);
+  writeReport(normalizeBlankLines(html));
+  console.log(`✓ Injected: ${daily.length} days, ${weekly.length} weeks, ${monthly.length} months, ${cleanInvoices.length} invoices (${audit.period})`);
 }
 
-// Replace invoices in HTML
-const invStart = html.indexOf('const invoices = ');
-const invEnd = html.indexOf('];', invStart) + 2;
-if (invStart > -1 && invEnd > invStart) {
-  const newInv = 'const invoices = ' + JSON.stringify(cleanInvoices);
-  html = html.substring(0, invStart) + newInv + ';' + html.substring(invEnd);
-  console.log('✓ Replaced invoices array with clean data (' + cleanInvoices.length + ' invoices)');
-} else {
-  console.log('⚠ Could not find invoices array in HTML');
-}
-
-// === SYNC "عمليات البيع" COUNTER WITH ACTUAL INVOICE COUNT ===
-const saleCount = cleanInvoices.filter(i => i.type === 'sale' && i.date.startsWith('2026')).length;
-const returnCount = cleanInvoices.filter(i => i.type === 'return').length;
-const oldCounter = html.match(/data-count="(\d+)" data-int="1">0<\/div>\s*<div class="sub">يناير - يوليو 2026/);
-html = html.replace(
-  /data-count="\d+" data-int="1">0<\/div>(\s*)<div class="sub">يناير - يوليو 2026/,
-  `data-count="${saleCount}" data-int="1">0</div>$1<div class="sub">يناير - يوليو 2026`
-);
-console.log(`✓ Synced "عمليات البيع" counter: ${oldCounter?.[1] || '?'} → ${saleCount} (sales) | ${returnCount} returns`);
-
-// === SYNC ALL HEADER VALUES FROM PAFTAH_DATA ===
-// PAFTAH_DATA.monthly total: {"month":"الإجمالي","sales":218665,"ops":936,"profit":46214,"isTotal":true}
-const totalSalesMatch = html.match(/"month":"الإجمالي","sales":([0-9.]+)/);
-const totalProfitMatch = html.match(/"month":"الإجمالي","sales":[0-9.]+,"ops":\d+,"profit":([0-9.]+)/);
-const customerCount = (html.match(/"n":"[^"]+","t"/g) || []).length;
-
-if (totalSalesMatch) {
-  const totalSales = parseFloat(totalSalesMatch[1]);
-  const totalProfit = parseFloat(totalProfitMatch?.[1] || 0);
-  
-  // Expenses 2026 - parse from HTML
-  let exp2026 = 0;
-  const expMatch = html.match(/const EXPENSES_DATA = (\{"total".*?\});\s*const/s);
-  if (expMatch) {
-    try {
-      const expData = JSON.parse(expMatch[1]);
-      expData.expenses.forEach(e => { if (e.date?.startsWith('2026')) exp2026 += e.amount; });
-    } catch(e) { console.log('⚠ Could not parse EXPENSES_DATA'); }
-  }
-  const netIncome = totalProfit - exp2026;
-  
-  console.log(`\n=== SYNCING HEADER VALUES ===`);
-  console.log(`  المبيعات: ${totalSales.toFixed(2)} | الربح: ${totalProfit.toFixed(2)} | العملاء: ${customerCount}`);
-  console.log(`  مصروفات 2026: ${exp2026.toFixed(2)} | صافي الدخل: ${netIncome.toFixed(2)}`);
-  
-  // 1. Fix "المبيعات (شامل الضريبة)"
-  html = html.replace(
-    /(المبيعات \(شامل الضريبة\)<\/div>\s*<div class="value[^"]*" data-count=")[0-9.]+(")/,
-    `$1${totalSales.toFixed(2)}$2`
-  );
-  
-  // 2. Fix "إجمالي الربح"
-  html = html.replace(
-    /(إجمالي الربح<\/div>\s*<div class="value[^"]*" data-count=")[0-9.]+(")/,
-    `$1${totalProfit.toFixed(2)}$2`
-  );
-  
-  // 3. Fix "صافي الدخل" (supports negative values)
-  html = html.replace(
-    /(صافي الدخل<\/div>\s*<div class="value[^"]*" data-count=")[-0-9.]+(")/,
-    `$1${netIncome.toFixed(2)}$2`
-  );
-  
-  // 4. Fix "إجمالي العملاء"
-  html = html.replace(
-    /(إجمالي العملاء<\/div>\s*<div class="value[^"]*" data-count=")\d+(")/,
-    `$1${customerCount}$2`
-  );
-  
-  // 5. Fix the profit margin text
-  const margin = totalSales > 0 ? (totalProfit / totalSales * 100).toFixed(1) : 0;
-  html = html.replace(
-    /(هامش ربح )\d+\.?\d*(%)/,
-    `$1${margin}$2`
-  );
-  
-  console.log('✓ Synced header: المبيعات=' + totalSales.toFixed(0) + ' | الربح=' + totalProfit.toFixed(0) + ' | صافي=' + netIncome.toFixed(0) + ' | عملاء=' + customerCount + ' | هامش=' + margin + '%');
-} else {
-  console.log('⚠ Could not find monthly totals in PAFTAH_DATA');
-}
-
-writeFileSync(htmlPath, html, 'utf-8');
+main().catch((err) => { console.error('FATAL:', err.message); process.exit(1); });

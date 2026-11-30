@@ -1,180 +1,59 @@
-import { readFileSync, writeFileSync } from 'fs';
-import { join, dirname } from 'path';
-import { fileURLToPath } from 'url';
+// fetch-all-taxes.mjs — QUARTER_TAXES for every quarter of the report year up to the current one.
+// Cash-basis helper figures: VAT on collected = collected × 15 / 115. (Review with the accountant.)
+//
+// Usage: REWAA_PASSWORD='…' node scripts/fetch-all-taxes.mjs
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = join(__dirname, '..');
-const COGNITO_ENDPOINT = 'https://cognito-idp.ap-south-1.amazonaws.com/';
-const CLIENT_ID = '69s79l64n4bb9g2foper08r8uq';
-const API_BASE = 'https://platform.rewaatech.com/api';
+import { MARKERS, login, fetchAllInvoices, normInvoice, reportYear, reportQuarters, readReport, writeReport, upsertConst, normalizeBlankLines, round2 } from './lib/common.mjs';
 
-const authRes = await fetch(COGNITO_ENDPOINT, {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/x-amz-json-1.1', 'X-Amz-Target': 'AWSCognitoIdentityProviderService.InitiateAuth' },
-  body: JSON.stringify({ AuthFlow: 'USER_PASSWORD_AUTH', ClientId: CLIENT_ID, AuthParameters: { USERNAME: 'info@paftah.com', PASSWORD: process.env.REWAA_PASSWORD } }),
-});
-const token = (await authRes.json()).AuthenticationResult.IdToken;
-console.log('✓ Authenticated');
+const sumBy = (rows, f) => rows.reduce((s, r) => s + f(r), 0);
 
-// Fetch ALL invoices Jan-Sep 2026
-let offset = 0;
-const allInvoices = [];
-let hasMore = true;
+async function main() {
+  const year = reportYear();
+  const token = await login();
+  const yearStart = new Date(Date.UTC(year, 0, 1) - 3 * 3600e3);
+  const invoices = (await fetchAllInvoices(token, { stopBefore: yearStart })).map(normInvoice).filter((i) => i.year === year);
+  console.log(`Invoices ${year}: ${invoices.length}`);
 
-while (hasMore) {
-  const res = await fetch(`${API_BASE}/enigma/invoices?query=&limit=50&offset=${offset}`, {
-    headers: { accept: 'application/json', authorization: `Bearer ${token}` },
-  });
-  if (!res.ok) break;
-  const data = await res.json();
-  if (!data.data || data.data.length === 0) break;
+  const quarterData = {};
+  for (const q of reportQuarters(year)) {
+    const qInv = invoices.filter((i) => q.months.includes(i.month));
+    const sales = qInv.filter((i) => i.type === 'sale');
+    const returns = qInv.filter((i) => i.type === 'return');
+    const byPm = (pm) => sales.filter((i) => i.pm === pm);
+    const bucket = (rows) => ({ count: rows.length, total: round2(sumBy(rows, (i) => i.total)) });
+    const totalSales = sumBy(sales, (i) => i.total);
+    const totalReturns = sumBy(returns, (i) => i.total);
+    const totalCollected = sumBy(sales, (i) => i.paid);
 
-  for (const inv of data.data) {
-    const d = new Date(inv.completionDate || inv.date);
-    if (d.getFullYear() === 2026 && d.getMonth() <= 8) {
-      allInvoices.push({
-        num: inv.invoiceNumber,
-        date: (inv.completionDate || inv.date).substring(0, 10),
-        customer: (inv.customerName || '').trim(),
-        type: inv.isReturn || inv.invoiceNumber?.startsWith('R') ? 'return' : 'sale',
-        total: parseFloat(inv.total || 0),
-        paid: parseFloat(inv.paidAmount || 0),
-        pm: inv.paymentMethod || '',
-        month: d.getMonth() + 1, // 1-12
-        dayKey: (inv.completionDate || inv.date).substring(0, 10),
-      });
+    const paying = {};
+    for (const i of sales) {
+      if (i.paid <= 0) continue;
+      const p = paying[i.customer] || (paying[i.customer] = { totalPaid: 0, count: 0, dates: [] });
+      p.totalPaid += i.paid; p.count++; p.dates.push(i.date);
     }
+    const customers = Object.entries(paying).map(([name, p]) => {
+      const dates = p.dates.sort();
+      return { name, totalPaid: round2(p.totalPaid), vat: round2(p.totalPaid * 15 / 115), net: round2(p.totalPaid * 100 / 115), invoiceCount: p.count, firstDate: dates[0], lastDate: dates[dates.length - 1] };
+    }).sort((a, b) => b.totalPaid - a.totalPaid);
+
+    quarterData[q.key] = {
+      name: q.name, period: q.period, months: q.months,
+      totalSales: round2(totalSales), totalReturns: round2(totalReturns), netSales: round2(totalSales - totalReturns),
+      totalCollected: round2(totalCollected), salesCount: sales.length, returnsCount: returns.length,
+      payingCustomerCount: customers.length,
+      vatOnCollected: round2(totalCollected * 15 / 115), netAfterVat: round2(totalCollected * 100 / 115),
+      paymentBreakdown: { cash: bucket(byPm('Cash')), postPay: bucket(byPm('Post Pay')), card: bucket(byPm('Credit Card')), rewaaPay: bucket(byPm('Rewaa Pay')), debit: bucket(byPm('Debit')) },
+      returns: returns.map((r) => ({ invoice: r.num, date: r.date, amount: round2(r.total), customer: r.customer, vat: round2(r.total * 15 / 115) })).sort((a, b) => b.amount - a.amount),
+      customers,
+    };
+    console.log(`${q.key} ${q.period}: sales=${round2(totalSales)} (${sales.length}) returns=${round2(totalReturns)} collected=${round2(totalCollected)} vat=${round2(totalCollected * 15 / 115)} payers=${customers.length}`);
   }
-  offset += 50;
-  if (data.data.length < 50) hasMore = false;
-}
-console.log(`Total invoices: ${allInvoices.length}`);
+  if (!Object.keys(quarterData).length) throw new Error('no quarters computed');
 
-// ===== BUILD QUARTERLY TAX DATA =====
-const quarters = {
-  Q1: { name: 'الربع الأول', months: [1,2,3], period: 'يناير - مارس 2026' },
-  Q2: { name: 'الربع الثاني', months: [4,5,6], period: 'أبريل - يونيو 2026' },
-  Q3: { name: 'الربع الثالث', months: [7,8,9], period: 'يوليو - سبتمبر 2026' },
-};
-
-const quarterData = {};
-
-for (const [qKey, q] of Object.entries(quarters)) {
-  const qInv = allInvoices.filter(i => q.months.includes(i.month));
-  const sales = qInv.filter(i => i.type === 'sale');
-  const returns = qInv.filter(i => i.type === 'return');
-  
-  // Sales by payment method
-  const cashSales = sales.filter(i => i.pm === 'Cash');
-  const postPaySales = sales.filter(i => i.pm === 'Post Pay');
-  const cardSales = sales.filter(i => i.pm === 'Credit Card');
-  const rewaaPaySales = sales.filter(i => i.pm === 'Rewaa Pay');
-  const debitSales = sales.filter(i => i.pm === 'Debit');
-  
-  const totalSales = sales.reduce((s,i) => s + i.total, 0);
-  const totalReturns = returns.reduce((s,i) => s + i.total, 0);
-  const totalCollected = sales.reduce((s,i) => s + i.paid, 0); // actual cash collected
-  
-  // Customers who paid
-  const payingCustomers = {};
-  sales.filter(i => i.paid > 0).forEach(i => {
-    if (!payingCustomers[i.customer]) payingCustomers[i.customer] = { totalPaid: 0, count: 0, dates: [] };
-    payingCustomers[i.customer].totalPaid += i.paid;
-    payingCustomers[i.customer].count++;
-    payingCustomers[i.customer].dates.push(i.date);
-  });
-  
-  const customerList = Object.entries(payingCustomers)
-    .map(([name, info]) => ({
-      name,
-      totalPaid: +info.totalPaid.toFixed(2),
-      vat: +(info.totalPaid * 15 / 115).toFixed(2),
-      net: +(info.totalPaid * 100 / 115).toFixed(2),
-      invoiceCount: info.count,
-      firstDate: info.dates.sort()[0],
-      lastDate: info.dates.sort().pop(),
-    }))
-    .sort((a, b) => b.totalPaid - a.totalPaid);
-
-  quarterData[qKey] = {
-    name: q.name,
-    period: q.period,
-    months: q.months,
-    totalSales: +totalSales.toFixed(2),
-    totalReturns: +totalReturns.toFixed(2),
-    netSales: +(totalSales - totalReturns).toFixed(2),
-    totalCollected: +totalCollected.toFixed(2),
-    salesCount: sales.length,
-    returnsCount: returns.length,
-    payingCustomerCount: customerList.length,
-    vatOnCollected: +(totalCollected * 15 / 115).toFixed(2),
-    netAfterVat: +(totalCollected * 100 / 115).toFixed(2),
-    paymentBreakdown: {
-      cash: { count: cashSales.length, total: +cashSales.reduce((s,i) => s + i.total, 0).toFixed(2) },
-      postPay: { count: postPaySales.length, total: +postPaySales.reduce((s,i) => s + i.total, 0).toFixed(2) },
-      card: { count: cardSales.length, total: +cardSales.reduce((s,i) => s + i.total, 0).toFixed(2) },
-      rewaaPay: { count: rewaaPaySales.length, total: +rewaaPaySales.reduce((s,i) => s + i.total, 0).toFixed(2) },
-      debit: { count: debitSales.length, total: +debitSales.reduce((s,i) => s + i.total, 0).toFixed(2) },
-    },
-    returns: returns.map(r => ({
-      invoice: r.num, date: r.date, amount: +r.total.toFixed(2),
-      customer: r.customer, vat: +(r.total * 15 / 115).toFixed(2),
-    })).sort((a,b) => b.amount - a.amount),
-    customers: customerList.slice(0, 500),
-  };
-
-  console.log(`\n${q.name} (${q.period}):`);
-  console.log(`  Sales: ${totalSales.toFixed(2)} (${sales.length} invoices)`);
-  console.log(`  Returns: ${totalReturns.toFixed(2)} (${returns.length} invoices)`);
-  console.log(`  Collected (cash basis): ${totalCollected.toFixed(2)}`);
-  console.log(`  VAT on collected: ${(totalCollected * 15 / 115).toFixed(2)}`);
-  console.log(`  Paying customers: ${customerList.length}`);
+  let html = readReport();
+  html = upsertConst(html, 'QUARTER_TAXES', quarterData, MARKERS.VIP);
+  writeReport(normalizeBlankLines(html));
+  console.log('✓ Injected QUARTER_TAXES: ' + Object.keys(quarterData).join(', '));
 }
 
-// ===== BUILD DAILY SUMMARY =====
-const dailyMap = {};
-allInvoices.forEach(inv => {
-  const key = inv.dayKey;
-  if (!dailyMap[key]) dailyMap[key] = { date: key, sales: 0, salesCount: 0, returns: 0, returnsCount: 0, collected: 0, customers: new Set() };
-  if (inv.type === 'sale') {
-    dailyMap[key].sales += inv.total;
-    dailyMap[key].salesCount++;
-    if (inv.paid > 0) dailyMap[key].collected += inv.paid;
-    if (inv.customer) dailyMap[key].customers.add(inv.customer);
-  } else {
-    dailyMap[key].returns += inv.total;
-    dailyMap[key].returnsCount++;
-  }
-});
-
-const dailySummary = Object.values(dailyMap)
-  .map(d => ({
-    date: d.date,
-    sales: +d.sales.toFixed(2),
-    salesCount: d.salesCount,
-    returns: +d.returns.toFixed(2),
-    returnsCount: d.returnsCount,
-    net: +(d.sales - d.returns).toFixed(2),
-    collected: +d.collected.toFixed(2),
-    newCustomers: d.customers.size,
-  }))
-  .sort((a, b) => b.date.localeCompare(a.date));
-
-console.log(`\nDaily entries: ${dailySummary.length}`);
-
-// ===== INJECT INTO HTML =====
-const htmlPath = join(REPO_ROOT, 'paftah-comprehensive-report.html');
-let html = readFileSync(htmlPath, 'utf-8');
-
-// Remove old data
-html = html.replace(/\nconst QUARTER_TAXES = .*?;\n/g, '\n');
-html = html.replace(/\nconst DAILY_SUMMARY = .*?;\n/g, '\n');
-
-const dataStr = `\nconst QUARTER_TAXES = ${JSON.stringify(quarterData)};\nconst DAILY_SUMMARY = ${JSON.stringify(dailySummary)};\n`;
-const idx = html.indexOf('// ===== VIP CUSTOMERS');
-if (idx > -1) {
-  html = html.substring(0, idx) + dataStr + html.substring(idx);
-}
-
-writeFileSync(htmlPath, html, 'utf-8');
-console.log('\n✓ Injected quarter taxes + daily summary');
+main().catch((err) => { console.error('FATAL:', err.message); process.exit(1); });
