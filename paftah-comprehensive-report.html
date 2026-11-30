@@ -7,7 +7,7 @@
 <meta name="googlebot" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' file:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: file:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
-<meta name="theme-color" content="#333088">
+<meta name="theme-color" content="#16134A">
 <title>التقرير الشامل - بفته</title>
 <link rel="icon" href="paftah-logo.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -1793,8 +1793,281 @@ button.alert-chip { font-family: inherit; cursor: pointer; }
   .health-gauge-wrap { flex-direction: column; align-items: stretch; }
   .health-gauge { margin: 0 auto; }
 }
-/* The navy logo disappears on the dark background: show it on a white badge in dark mode. */
-[data-theme="dark"] .header-logo { background: #fff; border-radius: 22%; padding: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
+
+/* =====================================================================
+   Luxury header: midnight navy, champagne-gold accents, glass KPI cards.
+   Overrides the header rules in base.css (this file is loaded after it).
+   ===================================================================== */
+.report-header {
+  --gold-1: #F6E7B9;
+  --gold-2: #E2C06A;
+  --gold-3: #B8892F;
+  --gold-grad: linear-gradient(135deg, #FBF0CF 0%, #E9C977 36%, #C79A3E 64%, #F3DFA6 100%);
+  --hdr-ink-2: rgba(234, 231, 255, 0.80);
+  --hdr-ink-3: rgba(234, 231, 255, 0.58);
+  color: #FFFFFF;
+  background:
+    radial-gradient(760px 360px at 50% -80px, rgba(226, 192, 106, 0.22), transparent 70%),
+    radial-gradient(600px 380px at 0% 118%, rgba(153, 130, 187, 0.32), transparent 70%),
+    radial-gradient(600px 380px at 100% 118%, rgba(77, 73, 168, 0.50), transparent 70%),
+    linear-gradient(165deg, #0F0D33 0%, #1B1855 44%, #2C2979 100%);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-bottom: 0;
+  box-shadow: 0 22px 44px -22px rgba(15, 13, 51, 0.6);
+  isolation: isolate;
+}
+[data-theme="dark"] .report-header {
+  background:
+    radial-gradient(760px 360px at 50% -80px, rgba(226, 192, 106, 0.16), transparent 70%),
+    radial-gradient(600px 380px at 0% 118%, rgba(153, 130, 187, 0.22), transparent 70%),
+    radial-gradient(600px 380px at 100% 118%, rgba(77, 73, 168, 0.36), transparent 70%),
+    linear-gradient(165deg, #08071F 0%, #121040 48%, #1E1B5C 100%);
+}
+/* faint geometric star lattice, fading out from behind the logo */
+.report-header::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cg fill='none' stroke='%23E2C06A' stroke-width='0.7'%3E%3Crect x='19' y='19' width='26' height='26'/%3E%3Crect x='19' y='19' width='26' height='26' transform='rotate(45 32 32)'/%3E%3Ccircle cx='32' cy='32' r='6'/%3E%3Cpath d='M0 0l9 9M64 0l-9 9M0 64l9-9M64 64l-9-9M32 0v6M32 64v-6M0 32h6M64 32h-6'/%3E%3C/g%3E%3C/svg%3E") repeat;
+  background-size: 64px 64px;
+  opacity: 0.12;
+  -webkit-mask-image: radial-gradient(ellipse 50% 78% at 50% 12%, #000 0%, rgba(0, 0, 0, 0.45) 50%, transparent 88%);
+          mask-image: radial-gradient(ellipse 50% 78% at 50% 12%, #000 0%, rgba(0, 0, 0, 0.45) 50%, transparent 88%);
+  pointer-events: none;
+  z-index: 0;
+}
+/* gold hairline along the bottom edge */
+.report-header::after {
+  content: '';
+  display: block;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent 0%, rgba(226, 192, 106, 0.25) 12%, #E9C977 50%, rgba(226, 192, 106, 0.25) 88%, transparent 100%);
+  pointer-events: none;
+  z-index: 3;
+}
+.report-header .header-main { padding: 44px 24px 24px; }
+.report-header .header-logo {
+  width: 104px;
+  height: 104px;
+  padding: 16px;
+  border-radius: 50%;
+  object-fit: contain;
+  background: radial-gradient(circle at 50% 32%, #FFFFFF 0%, #FCF7EA 68%, #F2E6CB 100%);
+  box-shadow:
+    0 0 0 1.5px rgba(233, 201, 119, 0.95),
+    0 0 0 7px rgba(226, 192, 106, 0.12),
+    0 0 0 8px rgba(226, 192, 106, 0.38),
+    0 24px 46px -12px rgba(0, 0, 0, 0.6);
+  margin-bottom: 22px;
+}
+.report-header .header-logo:hover { transform: scale(1.04); }
+.hdr-eyebrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  color: var(--gold-1);
+  font-size: 0.8rem;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+/* RTL: ::before sits on the right of the text, ::after on the left; both fade away from it */
+.hdr-eyebrow::before,
+.hdr-eyebrow::after { content: ''; width: 56px; height: 1px; }
+.hdr-eyebrow::before { background: linear-gradient(90deg, var(--gold-2), transparent); }
+.hdr-eyebrow::after { background: linear-gradient(90deg, transparent, var(--gold-2)); }
+.report-header .header-main h1 {
+  font-size: clamp(1.7rem, 1.1rem + 1.6vw, 2.5rem);
+  font-weight: 700;
+  line-height: 1.3;
+  margin-bottom: 8px;
+  letter-spacing: 0;
+  color: #FFFFFF;
+  background: none;
+  -webkit-background-clip: border-box;
+          background-clip: border-box;
+  -webkit-text-fill-color: currentColor;
+  text-shadow: 0 2px 22px rgba(0, 0, 0, 0.35);
+}
+.report-header .brand-word {
+  font-weight: 800;
+  color: var(--gold-2);
+  background: var(--gold-grad);
+  -webkit-background-clip: text;
+          background-clip: text;
+  -webkit-text-fill-color: transparent;
+  text-shadow: none;
+  filter: drop-shadow(0 2px 12px rgba(226, 192, 106, 0.28));
+}
+.report-header .h1-sep {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin: 0 16px;
+  vertical-align: middle;
+  border: 1.5px solid var(--gold-2);
+  transform: translateY(-2px) rotate(45deg);
+  box-shadow: 0 0 12px rgba(226, 192, 106, 0.5);
+}
+.report-header .header-main .subtitle { color: var(--hdr-ink-2); font-size: 0.95rem; margin-bottom: 18px; }
+.report-header .header-badges { gap: 10px; }
+.report-header .update-badge {
+  min-height: 44px;
+  padding: 9px 18px;
+  color: #F4F1FF;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+.report-header .update-badge svg { color: var(--gold-2); opacity: 1; }
+.report-header .health-badge { min-height: 44px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.report-header .health-badge.ok { background: rgba(16, 185, 129, 0.14); color: #A7F3D0; border-color: rgba(110, 231, 183, 0.35); }
+.report-header .health-badge.warn { background: rgba(245, 158, 11, 0.14); color: #FDE68A; border-color: rgba(252, 211, 77, 0.38); }
+.report-header .health-badge.bad { background: rgba(239, 68, 68, 0.16); color: #FECACA; border-color: rgba(252, 165, 165, 0.4); }
+.report-header .health-badge:hover { filter: brightness(1.12); }
+.report-header .health-badge:focus-visible { outline: 2px solid var(--gold-1); outline-offset: 3px; }
+/* the divider becomes a gold rule with a diamond in the middle */
+.report-header .header-divider { position: relative; height: 14px; max-width: 440px; margin: 0 auto; background: none; }
+.report-header .header-divider::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(226, 192, 106, 0.75) 30%, rgba(226, 192, 106, 0.75) 70%, transparent);
+}
+.report-header .header-divider::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  background: #1B1855;
+  border: 1.5px solid var(--gold-2);
+  transform: translate(-50%, -50%) rotate(45deg);
+  box-shadow: 0 0 10px rgba(226, 192, 106, 0.45);
+}
+[data-theme="dark"] .report-header .header-divider::after { background: #121040; }
+.report-header .header-content { padding: 22px 24px 36px; }
+.report-header .header-stats { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; }
+.report-header .header-stat,
+[data-theme="dark"] .report-header .header-stat {
+  position: relative;
+  overflow: hidden;
+  padding: 18px 18px 16px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.04) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 16px 32px -18px rgba(5, 4, 25, 0.65);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+.report-header .header-stat::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 18px;
+  right: 18px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(233, 201, 119, 0.9), transparent);
+}
+.report-header .header-stat:hover,
+[data-theme="dark"] .report-header .header-stat:hover {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.06) 100%);
+  border-color: rgba(226, 192, 106, 0.45);
+  transform: translateY(-3px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 22px 40px -18px rgba(5, 4, 25, 0.75), 0 0 0 1px rgba(226, 192, 106, 0.15);
+}
+.report-header .hs-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.report-header .header-stat .label { margin: 0; color: var(--hdr-ink-2); font-size: 0.76rem; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.report-header .hs-ico {
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: var(--gold-1);
+  background: rgba(226, 192, 106, 0.1);
+  border: 1px solid rgba(226, 192, 106, 0.35);
+}
+.report-header .hs-ico svg { width: 15px; height: 15px; }
+.report-header .header-stat .value,
+.report-header .header-stat .value.negative,
+.report-header .header-stat .value.positive {
+  color: #FFFFFF;
+  font-weight: 700;
+  font-size: clamp(1.12rem, 0.78rem + 0.8vw, 1.45rem);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+.report-header .header-stat .value .cur { margin-inline-start: 1px; font-size: 0.6em; font-weight: 500; color: var(--gold-1); }
+.report-header .header-stat .sub { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 6px; color: var(--hdr-ink-3); font-size: 0.72rem; }
+.report-header .hs-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 100px; font-size: 0.68rem; font-weight: 700; }
+.report-header .hs-chip svg { width: 12px; height: 12px; }
+.report-header .hs-chip.neg { color: #FECACA; background: rgba(239, 68, 68, 0.18); border: 1px solid rgba(252, 165, 165, 0.35); }
+.report-header .hs-chip.pos { color: #A7F3D0; background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(110, 231, 183, 0.35); }
+
+@media (max-width: 1280px) {
+  .report-header .header-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 768px) {
+  .report-header .header-main { padding: 30px 16px 18px; }
+  .report-header .header-logo { width: 84px; height: 84px; padding: 13px; margin-bottom: 16px; }
+  .hdr-eyebrow { font-size: 0.74rem; gap: 10px; }
+  .hdr-eyebrow::before, .hdr-eyebrow::after { width: 36px; }
+  .report-header .header-main .subtitle { font-size: 0.86rem; margin-bottom: 14px; }
+  .report-header .header-divider { max-width: 280px; }
+  .report-header .header-content { padding: 16px 14px 26px; }
+  .report-header .header-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .report-header .header-stat,
+  [data-theme="dark"] .report-header .header-stat { padding: 14px 14px 13px; border-radius: 16px; }
+  .report-header .hs-ico { flex-basis: 26px; width: 26px; height: 26px; }
+  .report-header .header-stat .value { font-size: 1.08rem; }
+}
+@media (max-width: 480px) {
+  .report-header .header-logo { width: 72px; height: 72px; padding: 11px; }
+  .report-header .header-main h1 { font-size: 1.5rem; }
+  .report-header .h1-sep { margin: 0 10px; }
+  .report-header .header-stat .label { font-size: 0.7rem; }
+  .report-header .header-stat .value { font-size: 1rem; }
+  .report-header .header-stat .sub { font-size: 0.66rem; }
+}
+@media (max-width: 360px) {
+  .report-header .header-stats { gap: 8px; }
+  .report-header .header-stat,
+  [data-theme="dark"] .report-header .header-stat { padding: 12px 11px; }
+  .report-header .hs-ico { display: none; }
+  .report-header .header-stat .value { font-size: 0.94rem; }
+}
+/* print: a light version, since printers drop dark backgrounds */
+@media print {
+  .report-header { background: #fff !important; color: #1E1B4B !important; box-shadow: none !important; border-bottom: 2px solid #C79A3E !important; }
+  .report-header::before, .report-header::after, .report-header .header-divider::after { display: none !important; }
+  .report-header .header-main h1 { color: #1E1B4B !important; text-shadow: none !important; }
+  .report-header .brand-word { color: #8A6A1F !important; background: none !important; -webkit-text-fill-color: currentColor !important; filter: none !important; }
+  .report-header .hdr-eyebrow { color: #8A6A1F !important; }
+  .report-header .header-main .subtitle,
+  .report-header .header-stat .label,
+  .report-header .header-stat .sub { color: #4B4F72 !important; }
+  .report-header .header-stat { background: #fff !important; border: 1px solid #E2E4F0 !important; box-shadow: none !important; }
+  .report-header .header-stat .value { color: #1E1B4B !important; }
+  .report-header .header-stat .value .cur { color: #8A6A1F !important; }
+  .report-header .update-badge, .report-header .health-badge { background: #fff !important; color: #1E1B4B !important; border-color: #E2E4F0 !important; }
+  .report-header .header-logo { box-shadow: 0 0 0 1px #C79A3E !important; }
+}
 
 </style>
 </head>
@@ -1825,7 +2098,8 @@ button.alert-chip { font-family: inherit; cursor: pointer; }
     <div class="header-top-decor"></div>
     <div class="header-main">
       <img src="paftah-logo.png" alt="شعار بفته" class="header-logo" onerror="this.style.display='none'">
-      <h1>بفته - التقرير الشامل</h1>
+      <div class="hdr-eyebrow"><span>تقرير الأداء التنفيذي</span></div>
+      <h1><span class="brand-word">بفته</span><span class="h1-sep" aria-hidden="true"></span>التقرير الشامل</h1>
       <p class="subtitle" id="subtitleDates">جميع البيانات من منصة رواء</p>
       <div class="header-badges">
         <div class="update-badge" id="updateBadge">
@@ -1841,32 +2115,32 @@ button.alert-chip { font-family: inherit; cursor: pointer; }
     <div class="header-content">
     <div class="header-stats">
       <div class="header-stat">
-        <div class="label">المبيعات (شامل الضريبة)</div>
+        <div class="hs-top"><div class="label">المبيعات (شامل الضريبة)</div><span class="hs-ico" data-ico="bar" aria-hidden="true"></span></div>
         <div class="value counter-animate" id="hsSales" data-count="0">0</div>
         <div class="sub" id="hsSalesSub">صافي بعد المرتجعات</div>
       </div>
       <div class="header-stat">
-        <div class="label">إجمالي الربح</div>
+        <div class="hs-top"><div class="label">إجمالي الربح</div><span class="hs-ico" data-ico="trendUp" aria-hidden="true"></span></div>
         <div class="value counter-animate" id="hsProfit" data-count="0">0</div>
         <div class="sub" id="hsProfitSub">هامش ربح —</div>
       </div>
       <div class="header-stat">
-        <div class="label">صافي الدخل</div>
+        <div class="hs-top"><div class="label">صافي الدخل</div><span class="hs-ico" data-ico="wallet" aria-hidden="true"></span></div>
         <div class="value counter-animate" id="hsNet" data-count="0">0</div>
-        <div class="sub">بعد المصروفات التشغيلية</div>
+        <div class="sub" id="hsNetSub">بعد المصروفات التشغيلية</div>
       </div>
       <div class="header-stat">
-        <div class="label">عمليات البيع</div>
+        <div class="hs-top"><div class="label">عمليات البيع</div><span class="hs-ico" data-ico="cart" aria-hidden="true"></span></div>
         <div class="value counter-animate" id="hsOps" data-count="0" data-int="1">0</div>
         <div class="sub" id="hsOpsSub">—</div>
       </div>
       <div class="header-stat">
-        <div class="label">المديونية المستحقة</div>
-        <div class="value negative counter-animate" id="hsDebt" data-count="0">0</div>
+        <div class="hs-top"><div class="label">المديونية المستحقة</div><span class="hs-ico" data-ico="payment" aria-hidden="true"></span></div>
+        <div class="value counter-animate" id="hsDebt" data-count="0">0</div>
         <div class="sub" id="hsDebtSub">—</div>
       </div>
       <div class="header-stat">
-        <div class="label">إجمالي العملاء</div>
+        <div class="hs-top"><div class="label">إجمالي العملاء</div><span class="hs-ico" data-ico="users" aria-hidden="true"></span></div>
         <div class="value counter-animate" id="hsCustomers" data-count="0" data-int="1">0</div>
         <div class="sub" id="hsCustomersSub">—</div>
       </div>
@@ -3426,7 +3700,10 @@ function renderHeader() {
   setCount('hsCustomers', DATA.customers.length);
   var netEl = byId('hsNet');
   if (netEl) { netEl.classList.toggle('negative', net < 0); netEl.classList.toggle('positive', net >= 0); }
-  setText('hsSalesSub', 'صافي بعد المرتجعات | ' + periodShort());
+  // Profit or loss is stated as a labelled chip with an icon, not by the colour of the number alone.
+  var netSub = byId('hsNetSub');
+  if (netSub) netSub.innerHTML = (net < 0 ? '<span class="hs-chip neg">' + ICO.chartDown + 'خسارة</span>' : '<span class="hs-chip pos">' + ICO.chartUp + 'ربح</span>') + '<span>بعد المصروفات</span>';
+  setText('hsSalesSub', 'صافي بعد المرتجعات');
   setText('hsProfitSub', 'هامش ربح ' + T.margin.toFixed(1) + '%');
   setText('hsOpsSub', 'متوسط الفاتورة ' + money(T.ops ? T.sales / T.ops : 0));
   setText('hsDebtSub', debtors.length + ' عميل مدين');
@@ -3446,7 +3723,11 @@ function animateCounters() {
     el.dataset.counted = '1';
     var target = parseFloat(el.getAttribute('data-count')) || 0;
     var isInt = el.hasAttribute('data-int');
-    var render = function (v) { el.textContent = isInt ? Math.round(v).toLocaleString('en-US') : money(v); };
+    // Amounts get the currency in its own span so the header can set it smaller, in gold.
+    var render = function (v) {
+      if (isInt) { el.textContent = Math.round(v).toLocaleString('en-US'); return; }
+      el.innerHTML = '<span class="num">' + esc(fmt(v)) + '</span> <span class="cur">' + esc(CURRENCY) + '</span>';
+    };
     if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) { render(target); return; }
     var start = performance.now(), duration = 1200;
     (function step(now) {
