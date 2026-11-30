@@ -84,22 +84,37 @@ button[disabled]{opacity:.6;cursor:wait}.err{color:#DC2626;font-size:.85rem;marg
   function openWith(raw) {
     return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt'])
       .then(function (key) { return crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(P.iv) }, key, b64(P.ct)); })
-      .then(function (plain) {
-        var html = new TextDecoder().decode(plain);
-        document.open(); document.write(html); document.close();
-      });
+      .then(function (plain) { return new TextDecoder().decode(plain); });
+  }
+  // Replace this page with the report. document.open() is ignored while this page is still being
+  // parsed, and a remembered key decrypts that fast, which appended the report under the password
+  // form; so write only once parsing has finished.
+  function show(html) {
+    function go() { document.open(); document.write(html); document.close(); }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(go, 0); }, { once: true });
+    else setTimeout(go, 0);
   }
   function stored() { try { return sessionStorage.getItem(KEY_NAME) || localStorage.getItem(KEY_NAME); } catch (e) { return null; } }
   var saved = stored();
-  if (saved) openWith(b64(saved)).catch(function () { try { sessionStorage.removeItem(KEY_NAME); localStorage.removeItem(KEY_NAME); } catch (e) {} });
+  if (saved) {
+    var form = document.getElementById('f');
+    form.style.visibility = 'hidden'; // no flash of the password form while a remembered key opens the report
+    openWith(b64(saved)).then(show).catch(function () {
+      try { sessionStorage.removeItem(KEY_NAME); localStorage.removeItem(KEY_NAME); } catch (e) {}
+      form.style.visibility = '';
+    });
+  }
   document.getElementById('f').addEventListener('submit', function (e) {
     e.preventDefault();
     var btn = document.getElementById('go'), err = document.getElementById('err');
     if (!window.crypto || !crypto.subtle) { err.textContent = 'المتصفح لا يدعم فك التشفير — افتح الصفحة عبر https'; return; }
+    // read the checkbox now: once the report replaces this page it no longer exists
+    var remember = !!(document.getElementById('remember') && document.getElementById('remember').checked);
     btn.disabled = true; btn.textContent = 'جارٍ الفتح...'; err.textContent = '';
     deriveRaw(document.getElementById('pw').value).then(function (raw) {
-      return openWith(raw).then(function () {
-        try { sessionStorage.setItem(KEY_NAME, toB64(raw)); if (document.getElementById('remember') && document.getElementById('remember').checked) localStorage.setItem(KEY_NAME, toB64(raw)); } catch (x) {}
+      return openWith(raw).then(function (html) {
+        try { sessionStorage.setItem(KEY_NAME, toB64(raw)); if (remember) localStorage.setItem(KEY_NAME, toB64(raw)); } catch (x) {}
+        show(html);
       });
     }).catch(function () { btn.disabled = false; btn.textContent = 'فتح'; err.textContent = 'كلمة المرور غير صحيحة'; });
   });
