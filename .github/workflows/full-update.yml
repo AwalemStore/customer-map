@@ -20,52 +20,52 @@ jobs:
         env:
           REWAA_EMAIL: info@paftah.com
           REWAA_PASSWORD: ${{ secrets.REWAA_PASSWORD }}
-        run: node scripts/update-report.mjs
+        run: node --import ./scripts/net-retry.mjs scripts/update-report.mjs
       - name: Q2 tax
         env:
           REWAA_EMAIL: info@paftah.com
           REWAA_PASSWORD: ${{ secrets.REWAA_PASSWORD }}
-        run: node scripts/fetch-q2-tax.mjs
+        run: node --import ./scripts/net-retry.mjs scripts/fetch-q2-tax.mjs
       - name: Q1 returns
         env:
           REWAA_EMAIL: info@paftah.com
           REWAA_PASSWORD: ${{ secrets.REWAA_PASSWORD }}
-        run: node scripts/fetch-q1-returns.mjs
+        run: node --import ./scripts/net-retry.mjs scripts/fetch-q1-returns.mjs
       - name: Aging
         env:
           REWAA_EMAIL: info@paftah.com
           REWAA_PASSWORD: ${{ secrets.REWAA_PASSWORD }}
-        run: node scripts/fetch-aging.mjs
+        run: node --import ./scripts/net-retry.mjs scripts/fetch-aging.mjs
       - name: Analytics
         env:
           REWAA_EMAIL: info@paftah.com
           REWAA_PASSWORD: ${{ secrets.REWAA_PASSWORD }}
-        run: node scripts/customer-analytics.mjs
+        run: node --import ./scripts/net-retry.mjs scripts/customer-analytics.mjs
       - name: Dashboard
         env:
           REWAA_EMAIL: info@paftah.com
           REWAA_PASSWORD: ${{ secrets.REWAA_PASSWORD }}
-        run: node scripts/fetch-dashboard.mjs
+        run: node --import ./scripts/net-retry.mjs scripts/fetch-dashboard.mjs
       - name: Reports (weekly + monthly)
         env:
           REWAA_EMAIL: info@paftah.com
           REWAA_PASSWORD: ${{ secrets.REWAA_PASSWORD }}
-        run: node scripts/fetch-reports.mjs
+        run: node --import ./scripts/net-retry.mjs scripts/fetch-reports.mjs
       - name: All taxes
         env:
           REWAA_EMAIL: info@paftah.com
           REWAA_PASSWORD: ${{ secrets.REWAA_PASSWORD }}
-        run: node scripts/fetch-all-taxes.mjs || true
+        run: node --import ./scripts/net-retry.mjs scripts/fetch-all-taxes.mjs || true
       - name: Expenses
         env:
           REWAA_EMAIL: info@paftah.com
           REWAA_PASSWORD: ${{ secrets.REWAA_PASSWORD }}
-        run: node scripts/fetch-expenses.mjs
+        run: node --import ./scripts/net-retry.mjs scripts/fetch-expenses.mjs
       - name: Q2 tax standalone
         env:
           REWAA_EMAIL: info@paftah.com
           REWAA_PASSWORD: ${{ secrets.REWAA_PASSWORD }}
-        run: node scripts/fetch-q2-standalone.mjs
+        run: node --import ./scripts/net-retry.mjs scripts/fetch-q2-standalone.mjs
       - name: Commit
         run: |
           git config user.name "Paftah Bot"
@@ -79,4 +79,14 @@ jobs:
         with:
           path: .
       - name: Deploy to GitHub Pages
+        id: deploy
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      # GitHub sometimes can't see the artifact uploaded a moment earlier
+      # ("No artifacts named github-pages were found"), so wait and try once more.
+      - name: Wait before retrying deploy
+        if: steps.deploy.outcome == 'failure'
+        run: sleep 60
+      - name: Deploy to GitHub Pages (retry)
+        if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v4
