@@ -1932,9 +1932,17 @@ button.alert-chip { font-family: inherit; cursor: pointer; }
 }
 .report-header .update-badge svg { color: var(--lux-2); opacity: 1; }
 .report-header .health-badge { min-height: 44px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
-.report-header .health-badge.ok { background: rgba(16, 185, 129, 0.14); color: #A7F3D0; border-color: rgba(110, 231, 183, 0.35); }
-.report-header .health-badge.warn { background: rgba(245, 158, 11, 0.14); color: #FDE68A; border-color: rgba(252, 211, 77, 0.38); }
-.report-header .health-badge.bad { background: rgba(239, 68, 68, 0.16); color: #FECACA; border-color: rgba(252, 165, 165, 0.4); }
+/* calm glass badge like the update badge: the state shows in the shield icon's colour and the text, not a loud fill */
+.report-header .health-badge.ok,
+.report-header .health-badge.warn,
+.report-header .health-badge.bad {
+  color: #F4F1FF;
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+.report-header .health-badge.ok svg { color: #6EE7B7; }
+.report-header .health-badge.warn svg { color: #FCD34D; }
+.report-header .health-badge.bad svg { color: #FCA5A5; }
 .report-header .health-badge:hover { filter: brightness(1.12); }
 .report-header .health-badge:focus-visible { outline: 2px solid var(--lux-1); outline-offset: 3px; }
 /* the divider becomes a gold rule with a diamond in the middle */
