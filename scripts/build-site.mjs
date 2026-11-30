@@ -1,4 +1,5 @@
-// build-site.mjs — builds the folder GitHub Pages publishes (_site/).
+// build-site.mjs — builds the folder that is published (_site/): Cloudflare Pages (paftah.pages.dev)
+// and, until it is switched off, GitHub Pages.
 //
 // Only the files the site needs are copied. Data files (data/*.json), scripts, backups and workflow
 // files are NOT published any more (they used to be, because the whole repository root was deployed).
@@ -19,7 +20,7 @@ const OUT = join(REPO_ROOT, '_site');
 const ITERATIONS = 600_000;
 const password = process.env.REPORT_PASSWORD || '';
 const DATA_PAGES = ['paftah-comprehensive-report.html', 'q2-tax.html'];
-const PLAIN_FILES = ['index.html', 'paftah-logo.png', 'assets/chart.umd.js'];
+const PLAIN_FILES = ['paftah-logo.png', 'assets/chart.umd.js'];
 
 const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'";
 
@@ -143,7 +144,19 @@ for (const page of DATA_PAGES) {
     writeFileSync(join(OUT, page), html, 'utf8');
   }
 }
+// The site root opens the report itself (no redirect), so the short link is the whole address.
+if (existsSync(join(OUT, 'paftah-comprehensive-report.html'))) copyFileSync(join(OUT, 'paftah-comprehensive-report.html'), join(OUT, 'index.html'));
 writeFileSync(join(OUT, 'robots.txt'), 'User-agent: *\nDisallow: /\n', 'utf8');
+// Response headers for Cloudflare Pages (GitHub Pages ignores this file).
+writeFileSync(join(OUT, '_headers'), [
+  '/*',
+  '  X-Robots-Tag: noindex, nofollow, noarchive',
+  '  Referrer-Policy: no-referrer',
+  '  X-Content-Type-Options: nosniff',
+  '  X-Frame-Options: DENY',
+  '  Permissions-Policy: camera=(), microphone=(), geolocation=()',
+  '',
+].join('\n'), 'utf8');
 writeFileSync(join(OUT, '.nojekyll'), '', 'utf8');
 if (password) {
   if (password.length < 12) console.log('::warning::REPORT_PASSWORD is short — use a long passphrase (16+ characters).');

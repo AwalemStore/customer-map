@@ -1,7 +1,7 @@
 # بفته — التقرير التفاعلي الشامل
 
 تقرير HTML واحد مكتفٍ ذاتياً (`paftah-comprehensive-report.html`) يُحدَّث تلقائياً من منصة **رواء** مرتين يومياً
-ويُنشر على GitHub Pages: `https://awalemstore.github.io/customer-map/paftah-comprehensive-report.html`
+ويُنشر على Cloudflare Pages: `https://paftah.pages.dev` (ومؤقتاً على GitHub Pages: `https://awalemstore.github.io/customer-map/`)
 (النطاق `paftah.com` غير مربوط بهذا الموقع حالياً).
 
 > ⚠️ التقرير يحتوي بيانات عملاء سرية (أسماء، جوالات، مديونيات). فعّل الحماية بكلمة مرور (أدناه)

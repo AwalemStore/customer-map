@@ -34,6 +34,22 @@ jobs:
         env:
           REPORT_PASSWORD: ${{ secrets.REPORT_PASSWORD }}
         run: node scripts/build-site.mjs
+      # Cloudflare Pages (paftah.pages.dev). Skipped until the CLOUDFLARE_API_TOKEN secret exists.
+      - name: Check Cloudflare credentials
+        id: cf
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -n "$CF_TOKEN" ]; then echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::CLOUDFLARE_API_TOKEN is not set yet, so the Cloudflare deploy is skipped"; fi
+      - name: Deploy to Cloudflare Pages
+        id: cloudflare
+        if: steps.cf.outputs.enabled == 'true'
+        continue-on-error: true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4 pages deploy _site --project-name=paftah --branch=main --commit-dirty=true
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -51,3 +67,8 @@ jobs:
         id: deploy_retry
         if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v4
+      - name: Fail the run if the Cloudflare deploy failed
+        if: steps.cloudflare.outcome == 'failure'
+        run: |
+          echo "::error::The Cloudflare Pages deploy failed (GitHub Pages was still updated)."
+          exit 1
