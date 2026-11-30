@@ -1379,15 +1379,6 @@ body {
 .wf-amount.amt-blue { color: var(--primary); }
 .wf-pct { font-size: 0.68rem; font-weight: 600; opacity: 0.7; }
 .wf-connector { text-align: center; font-size: 0.7rem; color: var(--text-light); margin: -4px 0; }
-  transition: width 0.8s ease, left 0.8s ease;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.68rem;
-  font-weight: 700;
-  color: white;
-  min-width: 0;
-}
 
 /* ===== HEALTH GAUGE ===== */
 .health-gauge-wrap { display: flex; align-items: center; gap: 24px; padding: 16px 0; }
@@ -1795,6 +1786,15 @@ button.alert-chip { font-family: inherit; cursor: pointer; }
 [data-theme="dark"] .alert-chip.info { color: #93C5FD; border-color: rgba(96,165,250,0.35); }
 [data-theme="dark"] .alert-chip.success { color: #6EE7B7; border-color: rgba(52,211,153,0.35); }
 .pnl-table th:first-child, .pnl-table td:first-child { position: sticky; right: 0; z-index: 1; background: var(--card-solid); white-space: nowrap; }
+
+/* Health gauge on phones: stack the gauge above full-width bars. base.css declares the desktop
+   row layout after its media queries, so this override has to come later in the cascade. */
+@media (max-width: 768px) {
+  .health-gauge-wrap { flex-direction: column; align-items: stretch; }
+  .health-gauge { margin: 0 auto; }
+}
+/* The navy logo disappears on the dark background: show it on a white badge in dark mode. */
+[data-theme="dark"] .header-logo { background: #fff; border-radius: 22%; padding: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
 
 </style>
 </head>
