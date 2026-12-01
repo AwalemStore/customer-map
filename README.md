@@ -1,7 +1,7 @@
 # بفته — التقرير التفاعلي الشامل
 
 تقرير HTML واحد مكتفٍ ذاتياً (`paftah-comprehensive-report.html`) يُحدَّث تلقائياً من منصة **رواء** مرتين يومياً
-ويُنشر على Cloudflare Pages: `https://paftah.pages.dev` (ومؤقتاً على GitHub Pages: `https://awalemstore.github.io/customer-map/`)
+ويُنشر على GitHub Pages: `https://awalemstore.github.io/customer-map/`
 (النطاق `paftah.com` غير مربوط بهذا الموقع حالياً).
 
 > ⚠️ التقرير يحتوي بيانات عملاء سرية (أسماء، جوالات، مديونيات). فعّل الحماية بكلمة مرور (أدناه)
@@ -44,6 +44,7 @@
 | `REWAA_PASSWORD` | كلمة مرور حساب رواء (إلزامي) |
 | `REPORT_PASSWORD` | **موصى به**: يشفّر صفحات التقرير (AES-256-GCM + PBKDF2 600k). استخدم عبارة طويلة (16+ حرفاً) |
 | `REPORT_SALT` | اختياري: لتغيير مفاتيح "تذكّرني" المحفوظة في المتصفحات |
+| `CLOUDFLARE_API_TOKEN` | اختياري: مفتاح Cloudflare بصلاحية `Cloudflare Pages: Edit` لنشر نسخة على `paftah.pages.dev` (بدونه تُتخطّى الخطوة) |
 
 ## التشغيل محلياً
 

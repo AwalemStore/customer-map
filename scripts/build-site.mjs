@@ -1,5 +1,5 @@
-// build-site.mjs — builds the folder that is published (_site/): Cloudflare Pages (paftah.pages.dev)
-// and, until it is switched off, GitHub Pages.
+// build-site.mjs — builds the folder that is published (_site/) to GitHub Pages, and also to
+// Cloudflare Pages (paftah.pages.dev) when the optional CLOUDFLARE_API_TOKEN secret is set.
 //
 // Only the files the site needs are copied. Data files (data/*.json), scripts, backups and workflow
 // files are NOT published any more (they used to be, because the whole repository root was deployed).
